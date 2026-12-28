@@ -37,6 +37,8 @@ class GeoSectionWindow(QMainWindow):
         self.profile = None
         self.deposits = []
         self.structures = []
+        self.boreholes = []
+        self.borehole_draw_mode = False
         self.structures_path = None
         self.features = []
         self.lithologies = []
@@ -91,6 +93,8 @@ class GeoSectionWindow(QMainWindow):
         self.btn_lithology = QPushButton("Delimitar litologias")
         self.btn_base = QPushButton("Definir base do perfil")
         self.btn_dip = QPushButton("Traçar mergulho por ângulo")
+        self.btn_borehole = QPushButton("Adicionar furo no perfil")
+        self.btn_borehole_csv = QPushButton("Importar furos (CSV)")
 
         toolbar_items = [
             self.btn_contours, self.btn_dem, self.btn_sections,
@@ -100,7 +104,7 @@ class GeoSectionWindow(QMainWindow):
             self.btn_structures, self.btn_feature, self.btn_finish_feature,
             self.btn_scale, self.btn_measure, self.btn_layout,
             self.btn_export_geo, self.btn_edit_features,
-            self.btn_delete_feature, self.btn_export, self.btn_base, self.btn_lithology, self.btn_dip
+            self.btn_delete_feature, self.btn_export, self.btn_base, self.btn_lithology, self.btn_dip, self.btn_borehole, self.btn_borehole_csv
         ]
         for index, widget in enumerate(toolbar_items):
             row, column = divmod(index, 6)
@@ -151,6 +155,8 @@ class GeoSectionWindow(QMainWindow):
         self.btn_base.clicked.connect(self.define_profile_base)
         self.btn_lithology.clicked.connect(self.build_lithologies)
         self.btn_dip.clicked.connect(self.draw_dip_line)
+        self.btn_borehole.clicked.connect(self.start_borehole)
+        self.btn_borehole_csv.clicked.connect(self.load_boreholes_csv)
         self.canvas.mpl_connect("button_press_event", self.on_mouse_press)
         self.canvas.mpl_connect("motion_notify_event", self.on_mouse_move)
         self.canvas.mpl_connect("button_release_event", self.on_mouse_release)
@@ -376,6 +382,31 @@ class GeoSectionWindow(QMainWindow):
             self.ax.plot([p[0] for p in self.current_feature],
                          [p[1] for p in self.current_feature],
                          color="#222222", linestyle=":", marker="o", zorder=8)
+        for hole in self.boreholes:
+            if hole.get("section", active_section) != active_section:
+                continue
+            top = float(hole.get("top_elevation", 0.0))
+            station = float(hole.get("station", 0.0))
+            width = float(hole.get("width", 2.0))
+            previous = 0.0
+            for layer in hole.get("layers", [])[:6]:
+                bottom = float(layer.get("bottom_depth", previous))
+                if bottom <= previous:
+                    continue
+                color = layer.get("color", "#d9e6c3")
+                self.ax.add_patch(MplPolygon(
+                    [[station-width/2, top-previous], [station+width/2, top-previous],
+                     [station+width/2, top-bottom], [station-width/2, top-bottom]],
+                    closed=True, facecolor=color, edgecolor="#333333",
+                    linewidth=0.8, alpha=0.9, zorder=8))
+                self.ax.text(station, top-(previous+bottom)/2,
+                             layer.get("lithology", ""), ha="center", va="center",
+                             fontsize=6, zorder=9, clip_on=True)
+                previous = bottom
+            self.ax.plot([station, station], [top, top-previous],
+                         color="#222222", linewidth=0.8, zorder=9)
+            self.ax.text(station, top+max(1.0, top*0.001), hole.get("name", "Furo"),
+                         ha="center", va="bottom", fontsize=7, zorder=10)
         for st in self.structures:
             if st.get("section", active_section) != active_section:
                 continue
@@ -453,10 +484,130 @@ class GeoSectionWindow(QMainWindow):
         self.status.setText("Desenho ativo: clique na seção para adicionar vértices; conclua o polígono.")
         self._refresh_controls()
 
+    def start_borehole(self):
+        if not self.profile:
+            self.error("Gere o perfil topográfico antes de cadastrar furos.")
+            return
+        self.borehole_draw_mode = True
+        self.status.setText("Clique na posição do furo ao longo do perfil.")
+
+    def _create_borehole_at_station(self, station):
+        top = self._interpolate_profile(station)
+        if top is None:
+            self.error("A posição selecionada está fora do trecho interpolado do perfil.")
+            return
+        name, ok = QInputDialog.getText(self, "Identificação do furo", "Nome/identificação:")
+        if not ok:
+            return
+        count, ok = QInputDialog.getInt(self, "Camadas", "Quantidade de camadas (máximo 6):", 3, 1, 6)
+        if not ok:
+            return
+        layers = []
+        previous = 0.0
+        palette = ["#d9e6c3", "#e6d5b8", "#c8d9e8", "#e8c8c8", "#d8c8e8", "#d8d8a8"]
+        for i in range(count):
+            lith, ok = QInputDialog.getText(self, f"Camada {i+1}", "Descrição litológica:")
+            if not ok:
+                return
+            depth, ok = QInputDialog.getDouble(
+                self, f"Camada {i+1}", "Profundidade acumulada até a base (m):",
+                previous + 1.0, previous + 0.001, 10000.0, 2)
+            if not ok:
+                return
+            color = QColorDialog.getColor(QColor(palette[i]), self, f"Cor da camada {i+1}")
+            layers.append({"lithology": lith.strip() or f"Camada {i+1}",
+                           "bottom_depth": depth,
+                           "color": color.name() if color.isValid() else palette[i]})
+            previous = depth
+        self.boreholes.append({"name": name.strip() or f"Furo {len(self.boreholes)+1}",
+            "type": "Sondagem", "station": float(station), "top_elevation": float(top),
+            "section": self._active_section_key(), "width": 2.0, "layers": layers})
+        self._redraw()
+        self.status.setText(f"Furo {self.boreholes[-1]['name']} cadastrado no perfil.")
+
+    def load_boreholes_csv(self):
+        if self.contours is None or self.sections is None or self.profile is None:
+            self.error("Carregue os dados e gere o perfil antes de importar furos.")
+            return
+        path, _ = QFileDialog.getOpenFileName(self, "Importar furos e trincheiras", "",
+                                               "CSV (*.csv *.txt);;Todos os arquivos (*)")
+        if not path:
+            return
+        try:
+            line = self._selected_line()
+            tolerance, ok = QInputDialog.getDouble(
+                self, "Tolerância espacial", "Distância máxima do ponto à linha (m):",
+                50.0, 0.1, 10000.0, 1)
+            if not ok:
+                return
+            palette = ["#d9e6c3", "#e6d5b8", "#c8d9e8", "#e8c8c8", "#d8c8e8", "#d8d8a8"]
+            imported, skipped = [], 0
+            with open(path, "r", encoding="utf-8-sig", newline="") as stream:
+                sample = stream.read(4096)
+                stream.seek(0)
+                try:
+                    dialect = csv.Sniffer().sniff(sample, delimiters=",;\\t")
+                except csv.Error:
+                    dialect = csv.excel
+                reader = csv.DictReader(stream, dialect=dialect)
+                if not reader.fieldnames:
+                    raise ValueError("CSV sem cabeçalho.")
+                headers = reader.fieldnames
+                fx = self._find_field(headers, ["x", "easting", "este", "coord_x"])
+                fy = self._find_field(headers, ["y", "northing", "norte", "coord_y"])
+                fid = self._find_field(headers, ["id", "nome", "name", "identificacao"])
+                ftype = self._find_field(headers, ["tipo", "type"])
+                if not fx or not fy:
+                    raise ValueError("O CSV deve conter colunas X e Y no mesmo CRS dos arquivos de curvas/seção.")
+                for row in reader:
+                    try:
+                        x, y = float(row[fx]), float(row[fy])
+                        point = Point(x, y)
+                        if line.distance(point) > tolerance:
+                            skipped += 1
+                            continue
+                        station = float(line.project(point))
+                        top = self._interpolate_profile(station)
+                        if top is None:
+                            skipped += 1
+                            continue
+                        layers, previous = [], 0.0
+                        for i in range(1, 7):
+                            fl = self._find_field(headers, [f"lito{i}", f"litologia{i}", f"layer{i}"])
+                            fd = self._find_field(headers, [f"prof{i}", f"profundidade{i}", f"depth{i}"])
+                            if not fl or not fd or not row.get(fl) or not row.get(fd):
+                                continue
+                            bottom = float(str(row[fd]).replace(",", "."))
+                            if bottom <= previous:
+                                raise ValueError(f"Profundidades acumuladas inválidas no registro {row.get(fid, '')}.")
+                            layers.append({"lithology": row[fl].strip(), "bottom_depth": bottom,
+                                           "color": palette[i-1]})
+                            previous = bottom
+                        if not layers:
+                            raise ValueError("Nenhuma camada encontrada. Use LITO1/PROF1 até LITO6/PROF6.")
+                        imported.append({"name": row.get(fid, "").strip() or f"Furo {len(imported)+1}",
+                            "type": row.get(ftype, "Sondagem") if ftype else "Sondagem",
+                            "source_x": x, "source_y": y, "station": station,
+                            "top_elevation": float(top), "section": self._active_section_key(),
+                            "width": 2.0, "layers": layers})
+                    except (TypeError, ValueError, KeyError):
+                        skipped += 1
+            if not imported:
+                raise ValueError("Nenhum furo válido foi importado. Confira coordenadas, CRS e colunas.")
+            self.boreholes.extend(imported)
+            self._redraw()
+            self.status.setText(f"{len(imported)} furos importados; {skipped} registros ignorados.")
+        except Exception as exc:
+            self.error(f"Falha ao importar furos: {exc}")
+
     def on_mouse_press(self, event):
         if event.inaxes != self.ax or event.xdata is None or event.ydata is None:
             return
         point = (float(event.xdata), float(event.ydata))
+        if self.borehole_draw_mode and event.button == MouseButton.LEFT:
+            self._create_borehole_at_station(point[0])
+            self.borehole_draw_mode = False
+            return
         if self.draw_mode and event.button == MouseButton.LEFT:
             self.current_polygon.append(point)
             self._redraw()
@@ -1084,7 +1235,7 @@ class GeoSectionWindow(QMainWindow):
             return
         data = {"format_version": 2, "contours": self.contour_path, "dem": self.dem_path,
                 "sections": self.section_path, "section_index": self.section_combo.currentData(),
-                "deposits": self.deposits, "structures": self.structures, "structures_path": self.structures_path, "features": self.features, "lithologies": self.lithologies, "dip_lines": self.dip_lines, "profile_base": self.profile_base, "vertical_exaggeration": self.vertical_exaggeration}
+                "deposits": self.deposits, "structures": self.structures, "structures_path": self.structures_path, "features": self.features, "lithologies": self.lithologies, "dip_lines": self.dip_lines, "boreholes": self.boreholes, "profile_base": self.profile_base, "vertical_exaggeration": self.vertical_exaggeration}
         try:
             Path(path).write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
             self.project_path = path
@@ -1111,6 +1262,7 @@ class GeoSectionWindow(QMainWindow):
             self.features = data.get("features", [])
             self.lithologies = data.get("lithologies", [])
             self.dip_lines = data.get("dip_lines", [])
+            self.boreholes = data.get("boreholes", [])
             # Migra linhas de mergulho criadas por versões anteriores, que eram
             # armazenadas incorretamente como contatos geológicos.
             legacy_dips = [f for f in self.features if f.get("type") == "Contato" and "dip_angle" in f]
