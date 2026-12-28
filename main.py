@@ -48,6 +48,9 @@ class GeoSectionWindow(QMainWindow):
         self.vertical_exaggeration = 1.0
         self.measurement_mode = False
         self.measurement_points = []
+        self.feature_edit_mode = False
+        self.selected_feature = None
+        self.selected_feature_vertex = None
 
         root = QWidget()
         self.setCentralWidget(root)
@@ -73,10 +76,12 @@ class GeoSectionWindow(QMainWindow):
         self.btn_scale = QPushButton("Escala / exagero vertical")
         self.btn_measure = QPushButton("Medir distância")
         self.btn_export_geo = QPushButton("Exportar dados vetoriais")
+        self.btn_edit_features = QPushButton("Editar feições lineares")
+        self.btn_delete_feature = QPushButton("Excluir feição linear")
         for w in (self.btn_contours, self.btn_sections, QLabel("Seção:"), self.section_combo,
                   self.btn_profile, self.btn_draw, self.btn_finish, self.btn_undo,
                   self.btn_edit, self.btn_delete, self.btn_project_open,
-                  self.btn_project_save, self.btn_structures, self.btn_feature, self.btn_finish_feature, self.btn_scale, self.btn_measure, self.btn_layout, self.btn_export_geo, self.btn_export):
+                  self.btn_project_save, self.btn_structures, self.btn_feature, self.btn_finish_feature, self.btn_scale, self.btn_measure, self.btn_layout, self.btn_export_geo, self.btn_edit_features, self.btn_delete_feature, self.btn_export):
             toolbar.addWidget(w)
         layout.addLayout(toolbar)
 
@@ -109,6 +114,8 @@ class GeoSectionWindow(QMainWindow):
         self.btn_measure.clicked.connect(self.toggle_measurement)
         self.btn_layout.clicked.connect(self.export_all_sections)
         self.btn_export_geo.clicked.connect(self.export_vector_data)
+        self.btn_edit_features.clicked.connect(self.toggle_feature_edit)
+        self.btn_delete_feature.clicked.connect(self.delete_feature)
         self.canvas.mpl_connect("button_press_event", self.on_mouse_press)
         self.canvas.mpl_connect("motion_notify_event", self.on_mouse_move)
         self.canvas.mpl_connect("button_release_event", self.on_mouse_release)
@@ -190,6 +197,8 @@ class GeoSectionWindow(QMainWindow):
         if self.contours is None or self.sections is None:
             return
         try:
+            if not self.contours.crs.is_projected:
+                raise ValueError("Use um CRS projetado (por exemplo, UTM) para gerar perfis e calcular áreas métricas.")
             line = self._selected_line()
             field = self._elevation_field()
             if field is None:
@@ -228,6 +237,7 @@ class GeoSectionWindow(QMainWindow):
             self.profile = {"distance": [p[0] for p in clean],
                             "elevation": [p[1] for p in clean],
                             "length": float(line.length),
+                            "horizontal_to_m": float(self.contours.crs.axis_info[0].unit_conversion_factor),
                             "section_name": self.section_combo.currentText()}
             self._redraw()
             self.status.setText(f"Perfil gerado: {len(clean)} interseções. "
@@ -336,6 +346,9 @@ class GeoSectionWindow(QMainWindow):
                 self.status.setText(f"ΔX={abs(p2[0]-p1[0]):.2f}; ΔZ={abs(p2[1]-p1[1]):.2f}; "
                                     f"distância no plano={math.hypot(p2[0]-p1[0], p2[1]-p1[1]):.2f}")
             return
+        if self.feature_edit_mode and event.button == MouseButton.LEFT:
+            self._pick_feature_vertex(point)
+            return
         if self.edit_mode and event.button == MouseButton.LEFT:
             self._pick_vertex(point)
 
@@ -360,6 +373,13 @@ class GeoSectionWindow(QMainWindow):
     def on_mouse_move(self, event):
         if not self.dragging or event.inaxes != self.ax or event.xdata is None or event.ydata is None:
             return
+        if self.feature_edit_mode:
+            if self.selected_feature is None or self.selected_feature_vertex is None:
+                return
+            self.features[self.selected_feature]["vertices"][self.selected_feature_vertex] = (
+                float(event.xdata), float(event.ydata))
+            self._redraw()
+            return
         if self.selected_deposit is None or self.selected_vertex is None:
             return
         self.deposits[self.selected_deposit]["vertices"][self.selected_vertex] = (
@@ -370,6 +390,7 @@ class GeoSectionWindow(QMainWindow):
         if self.dragging:
             self.dragging = False
             self.selected_vertex = None
+            self.selected_feature_vertex = None
             self._redraw()
 
     def finish_polygon(self):
@@ -452,7 +473,47 @@ class GeoSectionWindow(QMainWindow):
         self.status.setText(f"Feição {self.current_feature_type} adicionada.")
         self._refresh_controls()
 
+    def _pick_feature_vertex(self, point):
+        candidates = []
+        for fi, feat in enumerate(self.features):
+            for vi, vertex in enumerate(feat["vertices"]):
+                dist = (vertex[0]-point[0])**2 + (vertex[1]-point[1])**2
+                candidates.append((dist, fi, vi))
+        if not candidates:
+            return
+        dist, fi, vi = min(candidates)
+        xspan = max(self.ax.get_xlim()[1]-self.ax.get_xlim()[0], 1)
+        yspan = max(self.ax.get_ylim()[1]-self.ax.get_ylim()[0], 1)
+        if dist <= (0.025*xspan)**2 + (0.025*yspan)**2:
+            self.selected_feature, self.selected_feature_vertex = fi, vi
+            self.dragging = True
+
+    def toggle_feature_edit(self):
+        if not self.features:
+            self.error("Não há feições lineares para editar.")
+            return
+        self.feature_edit_mode = not self.feature_edit_mode
+        self.edit_mode = False
+        self.draw_mode = False
+        self.feature_mode = False
+        self.status.setText("Edição de feições ativa: arraste os vértices das linhas."
+                            if self.feature_edit_mode else "Edição de feições desativada.")
+        self._redraw()
+
+    def delete_feature(self):
+        if not self.features:
+            self.error("Não há feições lineares para excluir.")
+            return
+        labels = [f'{f["type"]}: {f["name"]}' for f in self.features]
+        choice, ok = QInputDialog.getItem(self, "Excluir feição", "Selecione:", labels, 0, False)
+        if ok:
+            self.features.pop(labels.index(choice))
+            self._redraw()
+
     def on_key(self, event):
+        if event.key == "escape" and self.feature_edit_mode:
+            self.feature_edit_mode = False
+            self._redraw()
         if event.key == "escape" and self.feature_mode:
             self.current_feature = []
             self.feature_mode = False
@@ -476,7 +537,7 @@ class GeoSectionWindow(QMainWindow):
     def _update_table(self):
         self.table.setRowCount(len(self.deposits))
         for i, dep in enumerate(self.deposits):
-            area = self.polygon_area(dep["vertices"])
+            area = self.polygon_area(dep["vertices"]) * (self.profile.get("horizontal_to_m", 1.0) if self.profile else 1.0)
             values = [dep["name"], dep.get("lithology", ""),
                       f"{area:,.2f}", f"{area/10000:,.6f}"]
             for j, value in enumerate(values):
@@ -628,9 +689,12 @@ class GeoSectionWindow(QMainWindow):
                 clean.append((d, z))
         if len(clean) < 2:
             raise ValueError("A seção precisa cruzar pelo menos duas cotas para interpolar o perfil.")
+        if not self.contours.crs.is_projected:
+            raise ValueError("O CRS das curvas deve ser projetado para gerar perfis métricos.")
         return {"distance": [p[0] for p in clean],
                 "elevation": [p[1] for p in clean],
-                "length": float(line.length)}
+                "length": float(line.length),
+                "horizontal_to_m": float(self.contours.crs.axis_info[0].unit_conversion_factor)}
 
     def export_all_sections(self):
         if self.sections is None or self.contours is None:
