@@ -806,7 +806,23 @@ class GeoSectionWindow(QMainWindow):
                 if line.geom_type == "MultiLineString":
                     line = max(line.geoms, key=lambda g: g.length)
                 prof = self._profile_for_line(line)
-                ax.plot(prof["distance"], prof["elevation"], color="#455a64", linewidth=1.5)
+                ax.plot(prof["distance"], prof["elevation"], color="#455a64",
+                        linewidth=1.5, label="Topografia")
+                section_key = str(idx)
+                for dep in self.deposits:
+                    if dep.get("section", section_key) == section_key and len(dep.get("vertices", [])) >= 3:
+                        ax.add_patch(MplPolygon(dep["vertices"], closed=True,
+                            facecolor=dep.get("color", "#d9a441"), edgecolor="#222222",
+                            alpha=0.45, linewidth=1.0))
+                        cx = sum(p[0] for p in dep["vertices"]) / len(dep["vertices"])
+                        cy = sum(p[1] for p in dep["vertices"]) / len(dep["vertices"])
+                        ax.text(cx, cy, dep.get("name", "Depósito"), ha="center", fontsize=7)
+                for feat in self.features:
+                    if feat.get("section", section_key) == section_key and len(feat.get("vertices", [])) >= 2:
+                        style = {"Contato": ("#1f77b4", "-"), "Falha": ("#d62728", "--"),
+                                 "Eixo de dobra": ("#9467bd", "-.")}.get(feat["type"], ("#333333", "-"))
+                        ax.plot([p[0] for p in feat["vertices"]], [p[1] for p in feat["vertices"]],
+                                color=style[0], linestyle=style[1], linewidth=1.2)
                 ax.set_title(str(row.get("nome", row.get("NOME", f"Seção {idx}"))))
                 ax.set_xlabel("Distância ao longo da seção (unidade do CRS)")
                 ax.set_ylabel("Elevação (m)")
