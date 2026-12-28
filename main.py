@@ -11,7 +11,7 @@ matplotlib.use("QtAgg")
 import matplotlib.pyplot as plt
 from matplotlib.backend_bases import MouseButton
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg as FigureCanvas, NavigationToolbar2QT as NavigationToolbar
-from matplotlib.patches import Polygon as MplPolygon
+from matplotlib.patches import Polygon as MplPolygon, FancyArrowPatch
 from shapely.geometry import LineString, Point, Polygon
 from shapely.ops import polygonize, unary_union
 
@@ -141,7 +141,7 @@ class GeoSectionWindow(QMainWindow):
         make_tab('Exportar', [self.btn_layout_edit, self.btn_layout, self.btn_export_png, self.btn_export, self.btn_export_geo])
         panel = QGroupBox('Painel de controle')
         panel_layout = QHBoxLayout(panel)
-        for button in [self.btn_snap, self.btn_finish_lithology, self.btn_finish_feature, self.btn_delete_feature, self.btn_edit_features]: panel_layout.addWidget(button)
+        for button in [self.btn_snap, self.btn_finish, self.btn_finish_lithology, self.btn_finish_feature, self.btn_delete_feature, self.btn_edit_features]: panel_layout.addWidget(button)
         layout.addWidget(panel)
 
         self.status = QLabel("Carregue curvas e seções. Roda = zoom; botão do meio pressionado = deslocar.")
@@ -149,10 +149,10 @@ class GeoSectionWindow(QMainWindow):
         self.figure, self.ax = plt.subplots(figsize=(12, 7))
         self.canvas = FigureCanvas(self.figure)
         self.nav_toolbar = NavigationToolbar(self.canvas, self)
-        layout.addWidget(self.nav_toolbar)
+        panel_layout.addWidget(self.nav_toolbar)
         layout.addWidget(self.canvas, 1)
-        self.table = QTableWidget(0, 5)
-        self.table.setHorizontalHeaderLabels(["Tipo", "Nome", "Litologia/material", "Área (m²)", "Área (ha)"])
+        self.table = QTableWidget(0, 4)
+        self.table.setHorizontalHeaderLabels(["Tipo", "Nome", "Litologia/material", "Área (m²)"])
         self.table.setMaximumHeight(145)
         layout.addWidget(self.table)
 
@@ -462,10 +462,10 @@ class GeoSectionWindow(QMainWindow):
                 cy = sum(p[1] for p in ring) / len(ring)
                 self.ax.text(cx, cy, lith.get("name", "Litologia"),
                              ha="center", va="center", fontsize=8, zorder=7)
-                if self.layout_config.get("show_area", True) and self.profile:
+                if lith.get("show_area", True) and self.profile:
                     area_m2 = self._polygon_area_m2(ring)
                     self.ax.text(cx, cy - max(self.ax.get_ylim()[1]-self.ax.get_ylim()[0], 1)*0.035,
-                                 f"Área: {area_m2:,.1f} m² | {area_m2/10000:.4f} ha",
+                                 f"Área: {area_m2:,.1f} m²",
                                  ha="center", va="top", fontsize=7, zorder=7)
         if self.lithology_region_pick_mode:
             for idx, region in enumerate(self.lithology_pick_regions, 1):
@@ -1340,14 +1340,18 @@ class GeoSectionWindow(QMainWindow):
         dialog.setWindowTitle("Editar litologias e limites")
         dialog.resize(760, 460)
         outer = QVBoxLayout(dialog)
-        table = QTableWidget(len(indices), 3)
-        table.setHorizontalHeaderLabels(["Nome", "Cor (hexadecimal)", "Número de vértices"])
+        table = QTableWidget(len(indices), 4)
+        table.setHorizontalHeaderLabels(["Nome", "Cor (hexadecimal)", "Vértices", "Exibir área (m²)"])
         for row, idx in enumerate(indices):
             lith = self.lithologies[idx]
             table.setItem(row, 0, QTableWidgetItem(lith.get("name", "")))
             table.setItem(row, 1, QTableWidgetItem(lith.get("color", "#d9e6c3")))
             table.setItem(row, 2, QTableWidgetItem(str(len(lith.get("vertices", [])))))
             table.item(row, 2).setFlags(table.item(row, 2).flags() & ~Qt.ItemFlag.ItemIsEditable)
+            area_item = QTableWidgetItem()
+            area_item.setFlags(Qt.ItemFlag.ItemIsUserCheckable | Qt.ItemFlag.ItemIsEnabled)
+            area_item.setCheckState(Qt.CheckState.Checked if lith.get("show_area", True) else Qt.CheckState.Unchecked)
+            table.setItem(row, 3, area_item)
         outer.addWidget(table)
         outer.addWidget(QLabel("Para alterar os limites, feche esta janela e use 'Editar limites das litologias' para arrastar os vértices no perfil."))
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
@@ -1372,6 +1376,8 @@ class GeoSectionWindow(QMainWindow):
                     color = table.item(row, 1).text().strip()
                     if len(color) == 7 and color.startswith("#"):
                         self.lithologies[idx]["color"] = color
+                    area_item = table.item(row, 3)
+                    self.lithologies[idx]["show_area"] = bool(area_item and area_item.checkState() == Qt.CheckState.Checked)
             self._redraw()
 
     def _pick_feature_vertex(self, point):
