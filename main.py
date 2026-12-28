@@ -512,6 +512,31 @@ class GeoSectionWindow(QMainWindow):
                 if feat["type"] in ("Falha normal", "Falha inversa"):
                     label = feat["type"].title() + " — " + label
                 self.ax.annotate(label, mid, fontsize=8, color=style[0])
+                if feat["type"] in ("Falha normal", "Falha inversa") and len(pts) >= 2:
+                    line = LineString(pts)
+                    p = line.interpolate(0.5, normalized=True)
+                    before = line.interpolate(0.48, normalized=True)
+                    after = line.interpolate(0.52, normalized=True)
+                    dx, dy = after.x-before.x, after.y-before.y
+                    norm = math.hypot(dx, dy) or 1.0
+                    side = 1 if feat.get("symbol_side", "À direita") == "À direita" else -1
+                    nx, ny = -dy/norm*side, dx/norm*side
+                    size = max(line.length*0.08, 2.0)
+                    if feat["type"] == "Falha normal":
+                        # Símbolo bola-e-traço no bloco abatido.
+                        bx, by = p.x+nx*size*0.65, p.y+ny*size*0.65
+                        self.ax.plot([p.x, bx], [p.y, by], color=style[0], linewidth=1.5, zorder=7)
+                        self.ax.scatter([bx], [by], s=34, color=style[0], zorder=8)
+                        self.ax.plot([bx-nx*size*0.35, bx+nx*size*0.35],
+                                     [by-ny*size*0.35, by+ny*size*0.35], color=style[0], linewidth=2, zorder=8)
+                    else:
+                        # Dentes triangulares no bloco elevado.
+                        for fraction in (0.35, 0.50, 0.65):
+                            q = line.interpolate(fraction, normalized=True)
+                            half = size*0.22
+                            tri = [(q.x, q.y), (q.x+nx*size+dx/norm*half, q.y+ny*size+dy/norm*half),
+                                   (q.x+nx*size-dx/norm*half, q.y+ny*size-dy/norm*half)]
+                            self.ax.add_patch(MplPolygon(tri, closed=True, facecolor=style[0], edgecolor=style[0], zorder=7))
         if self.current_feature:
             self.ax.plot([p[0] for p in self.current_feature],
                          [p[1] for p in self.current_feature],
