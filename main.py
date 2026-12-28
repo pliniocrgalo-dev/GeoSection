@@ -52,6 +52,8 @@ class GeoSectionWindow(QMainWindow):
         self.current_polygon = []
         self.current_lithology_polygon = []
         self.lithology_draw_mode = False
+        self.lithology_region_pick_mode = False
+        self.lithology_pick_regions = []
         self.snap_enabled = True
         self.snap_tolerance_px = 12
         self.contact_dip_config = None
@@ -467,6 +469,14 @@ class GeoSectionWindow(QMainWindow):
                     self.ax.text(cx, cy - max(self.ax.get_ylim()[1]-self.ax.get_ylim()[0], 1)*0.035,
                                  f"Área: {area_m2:,.1f} m² | {area_m2/10000:.4f} ha",
                                  ha="center", va="top", fontsize=7, zorder=7)
+        if self.lithology_region_pick_mode:
+            for idx, region in enumerate(self.lithology_pick_regions, 1):
+                self.ax.add_patch(MplPolygon(list(region.exterior.coords), closed=True,
+                    facecolor="#90caf9", edgecolor="#1565c0", alpha=0.12,
+                    linewidth=1.2, linestyle="--", zorder=0))
+                rp = region.representative_point()
+                self.ax.text(rp.x, rp.y, str(idx), ha="center", va="center",
+                    fontsize=9, color="#0d47a1", weight="bold", zorder=8)
         if self.current_lithology_polygon:
             self.ax.plot([p[0] for p in self.current_lithology_polygon],
                          [p[1] for p in self.current_lithology_polygon],
@@ -720,6 +730,9 @@ class GeoSectionWindow(QMainWindow):
         if event.xdata is None or event.ydata is None:
             return
         point = (float(event.xdata), float(event.ydata))
+        if self.lithology_region_pick_mode and event.button == MouseButton.RIGHT:
+            self._assign_lithology_region(point)
+            return
         if self.borehole_draw_mode and event.button == MouseButton.LEFT:
             self._create_borehole_at_station(point[0])
             self.borehole_draw_mode = False
@@ -1086,6 +1099,7 @@ class GeoSectionWindow(QMainWindow):
             self._redraw()
 
     def build_lithologies(self):
+        """Prepara regiões fechadas; cada região é cadastrada com clique direito."""
         if not self.profile:
             self.error("Gere o perfil topográfico antes de delimitar litologias.")
             return
@@ -1093,16 +1107,20 @@ class GeoSectionWindow(QMainWindow):
             self.error("Defina primeiro a base do perfil.")
             return
         active = self._active_section_key()
+        existing = sum(1 for lith in self.lithologies if lith.get("section", active) == active)
+        if existing >= 6:
+            self.error("O limite de seis litologias por seção foi atingido.")
+            return
         contacts = [f for f in self.features
                     if f.get("section", active) == active and f.get("type") == "Contato"
                     and "dip_angle" not in f]
-        if not contacts:
-            self.error("Desenhe pelo menos um contato geológico antes de delimitar litologias.")
-            return
-        top = LineString(list(zip(self.profile["distance"], self.profile["elevation"])))
-        x0, x1 = min(self.profile["distance"]), max(self.profile["distance"])
-        base = LineString([(x0, self.profile_base), (x1, self.profile_base)])
         top_coords = list(zip(self.profile["distance"], self.profile["elevation"]))
+        if len(top_coords) < 2:
+            self.error("O perfil topográfico não possui pontos suficientes.")
+            return
+        x0, x1 = min(self.profile["distance"]), max(self.profile["distance"])
+        top = LineString(top_coords)
+        base = LineString([(x0, self.profile_base), (x1, self.profile_base)])
         left_wall = LineString([(x0, self.profile_base), top_coords[0]])
         right_wall = LineString([top_coords[-1], (x1, self.profile_base)])
         boundaries = [top, base, left_wall, right_wall]
@@ -1115,31 +1133,48 @@ class GeoSectionWindow(QMainWindow):
             regions = [p for p in regions if p.area > 0.01
                        and p.representative_point().y >= self.profile_base - 1e-6]
             if not regions:
-                raise ValueError("Não foi possível fechar polígonos. Os contatos precisam conectar a superfície, outros contatos ou a base.")
-            if len(regions) > 6:
-                QMessageBox.warning(self, "Limite de litologias", f"Foram identificadas {len(regions)} regiões. Serão cadastradas somente as seis primeiras, conforme o limite do projeto.")
-                regions = regions[:6]
-            created = []
-            for idx, poly in enumerate(regions, 1):
-                name, ok = QInputDialog.getText(self, "Identificar litologia",
-                    f"Nome da litologia da região {idx}:")
-                if not ok:
-                    break
-                if not name.strip():
-                    name = f"Litologia {idx}"
-                color = QColorDialog.getColor(QColor("#d9e6c3"), self,
-                                              f"Cor de {name}")
-                if not color.isValid():
-                    color = QColor("#d9e6c3")
-                created.append({"section": active, "name": name.strip(),
-                    "color": color.name(),
-                    "vertices": [[float(x), float(y)] for x, y in list(poly.exterior.coords)[:-1]]})
-            if created:
-                self.lithologies = [l for l in self.lithologies if l.get("section", active) != active] + created
-                self._redraw()
-                self.status.setText(f"{len(created)} regiões litológicas delimitadas.")
+                raise ValueError("Não foi possível fechar regiões. Os contatos devem conectar a topografia, outros contatos ou a base.")
+            self.lithology_pick_regions = regions
+            self.lithology_region_pick_mode = True
+            self.lithology_draw_mode = self.draw_mode = self.feature_mode = False
+            self.status.setText(
+                f"{len(regions)} regiões fechadas identificadas. Clique com o BOTÃO DIREITO dentro de cada região para cadastrar sua litologia; pressione Esc para sair.")
+            self._redraw()
         except Exception as exc:
-            self.error(f"Falha ao delimitar litologias: {exc}")
+            self.error(f"Falha ao preparar regiões litológicas: {exc}")
+
+    def _assign_lithology_region(self, point):
+        active = self._active_section_key()
+        if sum(1 for lith in self.lithologies if lith.get("section", active) == active) >= 6:
+            self.lithology_region_pick_mode = False
+            self.error("O limite de seis litologias por seção foi atingido.")
+            self._redraw()
+            return
+        selected = next((poly for poly in self.lithology_pick_regions
+                         if poly.buffer(1e-9).covers(Point(point))), None)
+        if selected is None:
+            self.status.setText("Clique dentro de uma região fechada entre topografia, base e contatos.")
+            return
+        for lith in self.lithologies:
+            if lith.get("section", active) != active:
+                continue
+            try:
+                if Polygon(lith.get("vertices", [])).symmetric_difference(selected).area < 1e-6:
+                    self.status.setText(f"A região já foi cadastrada como {lith.get('name', 'Litologia')}.")
+                    return
+            except Exception:
+                pass
+        number = sum(1 for lith in self.lithologies if lith.get("section", active) == active) + 1
+        name, ok = QInputDialog.getText(self, "Identificar litologia", f"Nome da litologia {number}:")
+        if not ok:
+            return
+        name = name.strip() or f"Litologia {number}"
+        color = QColorDialog.getColor(QColor("#d9e6c3"), self, f"Cor de {name}")
+        vertices = [[float(x), float(y)] for x, y in list(selected.exterior.coords)[:-1]]
+        self.lithologies.append({"section": active, "name": name,
+            "color": color.name() if color.isValid() else "#d9e6c3", "vertices": vertices})
+        self.status.setText(f"Litologia {name} cadastrada. Área: {self._polygon_area_m2(vertices):,.2f} m². Clique com o botão direito em outra região ou pressione Esc.")
+        self._redraw()
 
     def draw_dip_line(self):
         if not self.profile:
@@ -1374,6 +1409,11 @@ class GeoSectionWindow(QMainWindow):
             self._redraw()
 
     def on_key(self, event):
+        if event.key == "escape" and self.lithology_region_pick_mode:
+            self.lithology_region_pick_mode = False
+            self.lithology_pick_regions = []
+            self.status.setText("Seleção individual de litologias cancelada.")
+            self._redraw()
         if event.key == "escape" and self.feature_edit_mode:
             self.feature_edit_mode = False
             self._redraw()
