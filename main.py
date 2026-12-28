@@ -18,7 +18,7 @@ from PySide6.QtWidgets import (
     QApplication, QComboBox, QFileDialog, QLabel, QMainWindow, QMessageBox,
     QPushButton, QHBoxLayout, QVBoxLayout, QGridLayout, QWidget, QInputDialog, QTableWidget,
     QTableWidgetItem, QDialog, QDialogButtonBox, QFormLayout, QLineEdit,
-    QColorDialog
+    QColorDialog, QCheckBox
 )
 from PySide6.QtGui import QColor
 from PySide6.QtCore import Qt
@@ -39,6 +39,7 @@ class GeoSectionWindow(QMainWindow):
         self.structures = []
         self.boreholes = []
         self.borehole_draw_mode = False
+        self.layout_config = {"title": "", "xlabel": "Distância ao longo da seção (m)", "ylabel": "Elevação (m)", "show_area": True, "show_grid": True}
         self.structures_path = None
         self.features = []
         self.lithologies = []
@@ -95,6 +96,7 @@ class GeoSectionWindow(QMainWindow):
         self.btn_dip = QPushButton("Traçar mergulho por ângulo")
         self.btn_borehole = QPushButton("Adicionar furo no perfil")
         self.btn_borehole_csv = QPushButton("Importar furos (CSV)")
+        self.btn_layout_edit = QPushButton("Editar layout / rótulos")
 
         toolbar_items = [
             self.btn_contours, self.btn_dem, self.btn_sections,
@@ -104,7 +106,7 @@ class GeoSectionWindow(QMainWindow):
             self.btn_structures, self.btn_feature, self.btn_finish_feature,
             self.btn_scale, self.btn_measure, self.btn_layout,
             self.btn_export_geo, self.btn_edit_features,
-            self.btn_delete_feature, self.btn_export, self.btn_base, self.btn_lithology, self.btn_dip, self.btn_borehole, self.btn_borehole_csv
+            self.btn_delete_feature, self.btn_export, self.btn_base, self.btn_lithology, self.btn_dip, self.btn_borehole, self.btn_borehole_csv, self.btn_layout_edit
         ]
         for index, widget in enumerate(toolbar_items):
             row, column = divmod(index, 6)
@@ -157,6 +159,7 @@ class GeoSectionWindow(QMainWindow):
         self.btn_dip.clicked.connect(self.draw_dip_line)
         self.btn_borehole.clicked.connect(self.start_borehole)
         self.btn_borehole_csv.clicked.connect(self.load_boreholes_csv)
+        self.btn_layout_edit.clicked.connect(self.edit_layout)
         self.canvas.mpl_connect("button_press_event", self.on_mouse_press)
         self.canvas.mpl_connect("motion_notify_event", self.on_mouse_move)
         self.canvas.mpl_connect("button_release_event", self.on_mouse_release)
@@ -341,6 +344,62 @@ class GeoSectionWindow(QMainWindow):
         except Exception as exc:
             self.error(exc)
 
+    def edit_layout(self):
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Editar layout da seção")
+        dialog.resize(760, 620)
+        outer = QVBoxLayout(dialog)
+        form = QFormLayout()
+        title_edit = QLineEdit(self.layout_config.get("title") or (self.profile or {}).get("section_name", "Seção geológica"))
+        xlabel_edit = QLineEdit(self.layout_config.get("xlabel", "Distância ao longo da seção (m)"))
+        ylabel_edit = QLineEdit(self.layout_config.get("ylabel", "Elevação (m)"))
+        show_area = QCheckBox("Exibir área dos depósitos dentro dos polígonos")
+        show_area.setChecked(bool(self.layout_config.get("show_area", True)))
+        show_grid = QCheckBox("Exibir grade do gráfico")
+        show_grid.setChecked(bool(self.layout_config.get("show_grid", True)))
+        form.addRow("Título/nome do perfil:", title_edit)
+        form.addRow("Rótulo do eixo horizontal:", xlabel_edit)
+        form.addRow("Rótulo do eixo vertical:", ylabel_edit)
+        form.addRow(show_area)
+        form.addRow(show_grid)
+        outer.addLayout(form)
+        outer.addWidget(QLabel("Nomes dos elementos da seção ativa (edite a coluna Nome):"))
+        table = QTableWidget(0, 3)
+        table.setHorizontalHeaderLabels(["Tipo", "Nome atual", "Nome"])
+        entries = []
+        active = self._active_section_key()
+        groups = [("Depósito", self.deposits), ("Estrutura", self.structures), ("Contato/falha/dobra", self.features), ("Litologia", self.lithologies), ("Mergulho", self.dip_lines), ("Sondagem/trincheira", self.boreholes)]
+        for kind, collection in groups:
+            for obj in collection:
+                if obj.get("section", active) != active:
+                    continue
+                current = obj.get("name", "")
+                if not current and kind == "Estrutura":
+                    current = "Estrutura " + str(len(entries)+1)
+                    obj["name"] = current
+                row = table.rowCount()
+                table.insertRow(row)
+                table.setItem(row, 0, QTableWidgetItem(kind))
+                table.setItem(row, 1, QTableWidgetItem(current))
+                table.setItem(row, 2, QTableWidgetItem(current))
+                entries.append(obj)
+        table.resizeColumnsToContents()
+        outer.addWidget(table, 1)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        outer.addWidget(buttons)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        for row, obj in enumerate(entries):
+            item = table.item(row, 2)
+            if item:
+                obj["name"] = item.text().strip() or obj.get("name", "")
+        self.layout_config = {"title": title_edit.text().strip(), "xlabel": xlabel_edit.text().strip() or "Distância ao longo da seção (m)", "ylabel": ylabel_edit.text().strip() or "Elevação (m)", "show_area": show_area.isChecked(), "show_grid": show_grid.isChecked()}
+        if self.profile:
+            self.profile["section_name"] = self.layout_config["title"]
+        self._redraw()
+        self.status.setText("Layout e nomenclatura da seção atualizados.")
     def _active_section_key(self):
         return str(self.section_combo.currentData()) if self.section_combo.currentIndex() >= 0 else "default"
 
@@ -350,10 +409,11 @@ class GeoSectionWindow(QMainWindow):
             x, y = self.profile["distance"], self.profile["elevation"]
             self.ax.plot(x, y, color="#4b6572", marker="o", linewidth=1.8,
                          label="Superfície topográfica", zorder=2)
-            self.ax.set_title(self.profile.get("section_name", "Seção geológica"))
-            self.ax.set_xlabel("Distância ao longo da seção (unidade do CRS)")
-            self.ax.set_ylabel("Elevação (m)")
-            self.ax.grid(True, alpha=0.25)
+            self.ax.set_title(self.layout_config.get("title") or self.profile.get("section_name", "Seção geológica"))
+            self.ax.set_xlabel(self.layout_config.get("xlabel", "Distância ao longo da seção (m)"))
+            self.ax.set_ylabel(self.layout_config.get("ylabel", "Elevação (m)"))
+            if self.layout_config.get("show_grid", True):
+                self.ax.grid(True, alpha=0.25)
         active_section = self._active_section_key()
         for lith in self.lithologies:
             if lith.get("section", active_section) != active_section:
@@ -433,6 +493,12 @@ class GeoSectionWindow(QMainWindow):
                 cy = sum(p[1] for p in coords) / len(coords)
                 self.ax.text(cx, cy, dep.get("name", f"Depósito {i+1}"),
                              ha="center", va="center", fontsize=9, zorder=6)
+                if self.layout_config.get("show_area", True):
+                    factor = self.profile.get("horizontal_to_m", 1.0) if self.profile else 1.0
+                    area_m2 = self.polygon_area(coords) * factor
+                    self.ax.text(cx, cy - max(self.ax.get_ylim()[1]-self.ax.get_ylim()[0], 1)*0.035,
+                                 f"Área: {area_m2:,.1f} m² | {area_m2/10000:.4f} ha",
+                                 ha="center", va="top", fontsize=7, zorder=6)
                 if self.edit_mode and i == self.selected_deposit:
                     self.ax.scatter([p[0] for p in coords], [p[1] for p in coords],
                                     s=35, color="#d62728", zorder=7)
@@ -1235,7 +1301,7 @@ class GeoSectionWindow(QMainWindow):
             return
         data = {"format_version": 2, "contours": self.contour_path, "dem": self.dem_path,
                 "sections": self.section_path, "section_index": self.section_combo.currentData(),
-                "deposits": self.deposits, "structures": self.structures, "structures_path": self.structures_path, "features": self.features, "lithologies": self.lithologies, "dip_lines": self.dip_lines, "boreholes": self.boreholes, "profile_base": self.profile_base, "vertical_exaggeration": self.vertical_exaggeration}
+                "deposits": self.deposits, "structures": self.structures, "structures_path": self.structures_path, "features": self.features, "lithologies": self.lithologies, "dip_lines": self.dip_lines, "boreholes": self.boreholes, "layout_config": self.layout_config, "profile_base": self.profile_base, "vertical_exaggeration": self.vertical_exaggeration}
         try:
             Path(path).write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
             self.project_path = path
@@ -1263,6 +1329,7 @@ class GeoSectionWindow(QMainWindow):
             self.lithologies = data.get("lithologies", [])
             self.dip_lines = data.get("dip_lines", [])
             self.boreholes = data.get("boreholes", [])
+            self.layout_config = data.get("layout_config", self.layout_config)
             # Migra linhas de mergulho criadas por versões anteriores, que eram
             # armazenadas incorretamente como contatos geológicos.
             legacy_dips = [f for f in self.features if f.get("type") == "Contato" and "dip_angle" in f]
