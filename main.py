@@ -1,5 +1,7 @@
 import json
 import sys
+import csv
+import math
 from pathlib import Path
 
 import geopandas as gpd
@@ -32,6 +34,8 @@ class GeoSectionWindow(QMainWindow):
         self.section_path = None
         self.profile = None
         self.deposits = []
+        self.structures = []
+        self.structures_path = None
         self.current_polygon = []
         self.draw_mode = False
         self.selected_vertex = None
@@ -55,10 +59,11 @@ class GeoSectionWindow(QMainWindow):
         self.btn_project_open = QPushButton("Abrir projeto")
         self.btn_project_save = QPushButton("Salvar projeto")
         self.btn_export = QPushButton("Exportar seção")
+        self.btn_structures = QPushButton("Importar estruturas (CSV)")
         for w in (self.btn_contours, self.btn_sections, QLabel("Seção:"), self.section_combo,
                   self.btn_profile, self.btn_draw, self.btn_finish, self.btn_undo,
                   self.btn_edit, self.btn_delete, self.btn_project_open,
-                  self.btn_project_save, self.btn_export):
+                  self.btn_project_save, self.btn_structures, self.btn_export):
             toolbar.addWidget(w)
         layout.addLayout(toolbar)
 
@@ -84,6 +89,7 @@ class GeoSectionWindow(QMainWindow):
         self.btn_project_open.clicked.connect(self.open_project)
         self.btn_project_save.clicked.connect(self.save_project)
         self.btn_export.clicked.connect(self.export_section)
+        self.btn_structures.clicked.connect(self.load_structures)
         self.canvas.mpl_connect("button_press_event", self.on_mouse_press)
         self.canvas.mpl_connect("motion_notify_event", self.on_mouse_move)
         self.canvas.mpl_connect("button_release_event", self.on_mouse_release)
@@ -220,6 +226,17 @@ class GeoSectionWindow(QMainWindow):
             self.ax.set_xlabel("Distância ao longo da seção (unidade do CRS)")
             self.ax.set_ylabel("Elevação (m)")
             self.ax.grid(True, alpha=0.25)
+        for st in self.structures:
+            x0, z0 = st["station"], st["elevation"]
+            half = st.get("half_length", 5.0)
+            slope = math.tan(math.radians(st["apparent_dip"]))
+            self.ax.plot([x0-half, x0+half],
+                         [z0-slope*half, z0+slope*half],
+                         color="#8b1a1a", linewidth=2.0, zorder=5)
+            self.ax.scatter([x0], [z0], marker="o", s=22, color="#8b1a1a", zorder=6)
+            self.ax.annotate(f'{st["dip"]:.0f}/{st["dip_direction"]:.0f}°',
+                             (x0, z0), xytext=(4, 7), textcoords="offset points",
+                             fontsize=7, color="#7a1111")
         for i, dep in enumerate(self.deposits):
             coords = dep["vertices"]
             if len(coords) >= 3:
@@ -369,6 +386,101 @@ class GeoSectionWindow(QMainWindow):
             for j, value in enumerate(values):
                 self.table.setItem(i, j, QTableWidgetItem(value))
 
+    @staticmethod
+    def _find_field(headers, candidates):
+        lower = {h.strip().lower(): h for h in headers}
+        for candidate in candidates:
+            if candidate in lower:
+                return lower[candidate]
+        return None
+
+    def load_structures(self):
+        if self.contours is None or self.sections is None:
+            self.error("Carregue as curvas e a linha de seção antes de importar estruturas.")
+            return
+        path, _ = QFileDialog.getOpenFileName(self, "Importar medidas estruturais", "",
+                                               "CSV (*.csv *.txt);;Todos os arquivos (*)")
+        if not path:
+            return
+        try:
+            with open(path, "r", encoding="utf-8-sig", newline="") as stream:
+                sample = stream.read(4096)
+                stream.seek(0)
+                try:
+                    dialect = csv.Sniffer().sniff(sample, delimiters=",;\\t")
+                except csv.Error:
+                    dialect = csv.excel
+                reader = csv.DictReader(stream, dialect=dialect)
+                if not reader.fieldnames:
+                    raise ValueError("CSV sem cabeçalho.")
+                headers = reader.fieldnames
+                fx = self._find_field(headers, ["x", "easting", "este", "coord_x"])
+                fy = self._find_field(headers, ["y", "northing", "norte", "coord_y"])
+                fdip = self._find_field(headers, ["dip", "mergulho", "inclinacao"])
+                fdir = self._find_field(headers, ["dip_direction", "dipdir", "direcao_mergulho",
+                                                   "azimute_mergulho", "dir_mergulho"])
+                if not all([fx, fy, fdip, fdir]):
+                    raise ValueError("Campos obrigatórios não identificados. Use X, Y, DIP e DIP_DIRECTION.")
+                line = self._selected_line()
+                coords = list(line.coords)
+                dx, dy = coords[-1][0]-coords[0][0], coords[-1][1]-coords[0][1]
+                section_azimuth = (math.degrees(math.atan2(dx, dy)) + 360) % 360
+                imported, skipped = [], 0
+                tolerance, ok = QInputDialog.getDouble(
+                    self, "Tolerância espacial", "Distância máxima do ponto à linha (m):",
+                    50.0, 0.1, 10000.0, 1)
+                if not ok:
+                    return
+                for row in reader:
+                    try:
+                        x, y = float(row[fx]), float(row[fy])
+                        dip, dipdir = float(row[fdip]), float(row[fdir]) % 360
+                        if not (0 <= dip <= 90):
+                            raise ValueError("Mergulho fora do intervalo 0–90°.")
+                        point = Point(x, y)
+                        dist = line.distance(point)
+                        if dist > tolerance:
+                            skipped += 1
+                            continue
+                        station = line.project(point)
+                        delta = math.radians(dipdir - section_azimuth)
+                        apparent = math.degrees(math.atan(math.tan(math.radians(dip)) * math.cos(delta)))
+                        elevation = self._interpolate_profile(station)
+                        if elevation is None:
+                            skipped += 1
+                            continue
+                        imported.append({"station": station, "elevation": elevation,
+                                         "dip": dip, "dip_direction": dipdir,
+                                         "apparent_dip": apparent,
+                                         "source_x": x, "source_y": y})
+                    except (TypeError, ValueError, KeyError):
+                        skipped += 1
+                if not imported:
+                    raise ValueError("Nenhuma medida válida foi projetada. Verifique coordenadas, CRS e campos.")
+                self.structures = imported
+                self.structures_path = path
+                self._redraw()
+                self.status.setText(
+                    f"{len(imported)} medidas estruturais projetadas; {skipped} ignoradas. "
+                    f"Azimute da seção: {section_azimuth:.1f}°."
+                )
+        except Exception as exc:
+            self.error(f"Falha ao importar estruturas: {exc}")
+
+    def _interpolate_profile(self, station):
+        if not self.profile:
+            return None
+        xs, ys = self.profile["distance"], self.profile["elevation"]
+        if station < xs[0] or station > xs[-1]:
+            return None
+        for i in range(len(xs)-1):
+            if xs[i] <= station <= xs[i+1]:
+                if abs(xs[i+1]-xs[i]) < 1e-9:
+                    return ys[i]
+                t = (station-xs[i])/(xs[i+1]-xs[i])
+                return ys[i] + t*(ys[i+1]-ys[i])
+        return ys[-1] if abs(station-xs[-1]) < 1e-6 else None
+
     def save_project(self):
         if not self.contour_path or not self.section_path:
             self.error("Carregue curvas e linhas de seção antes de salvar.")
@@ -379,7 +491,7 @@ class GeoSectionWindow(QMainWindow):
             return
         data = {"format_version": 2, "contours": self.contour_path,
                 "sections": self.section_path, "section_index": self.section_combo.currentData(),
-                "deposits": self.deposits}
+                "deposits": self.deposits, "structures": self.structures, "structures_path": self.structures_path}
         try:
             Path(path).write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
             self.project_path = path
@@ -400,6 +512,8 @@ class GeoSectionWindow(QMainWindow):
             self.sections = gpd.read_file(sections_path)
             self.contour_path, self.section_path = contours_path, sections_path
             self.deposits = data.get("deposits", [])
+            self.structures = data.get("structures", [])
+            self.structures_path = data.get("structures_path")
             self.section_combo.clear()
             field = next((f for f in ("nome", "NOME", "name", "NAME", "id", "ID")
                           if f in self.sections.columns), None)
