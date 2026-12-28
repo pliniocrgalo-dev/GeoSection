@@ -661,7 +661,8 @@ class GeoSectionWindow(QMainWindow):
             return
         active = self._active_section_key()
         contacts = [f for f in self.features
-                    if f.get("section", active) == active and f.get("type") == "Contato"]
+                    if f.get("section", active) == active and f.get("type") == "Contato"
+                    and "dip_angle" not in f]
         if not contacts:
             self.error("Desenhe pelo menos um contato geológico antes de delimitar litologias.")
             return
@@ -983,12 +984,24 @@ class GeoSectionWindow(QMainWindow):
                         cx = sum(p[0] for p in dep["vertices"]) / len(dep["vertices"])
                         cy = sum(p[1] for p in dep["vertices"]) / len(dep["vertices"])
                         ax.text(cx, cy, dep.get("name", "Depósito"), ha="center", fontsize=7)
+                for lith in self.lithologies:
+                    if lith.get("section", section_key) == section_key and len(lith.get("vertices", [])) >= 3:
+                        ax.add_patch(MplPolygon(lith["vertices"], closed=True,
+                            facecolor=lith.get("color", "#d9e6c3"), edgecolor="#444444",
+                            alpha=0.48, linewidth=0.9, zorder=1))
+                        cx = sum(p[0] for p in lith["vertices"]) / len(lith["vertices"])
+                        cy = sum(p[1] for p in lith["vertices"]) / len(lith["vertices"])
+                        ax.text(cx, cy, lith.get("name", "Litologia"), ha="center", va="center", fontsize=7)
                 for feat in self.features:
                     if feat.get("section", section_key) == section_key and len(feat.get("vertices", [])) >= 2:
                         style = {"Contato": ("#1f77b4", "-"), "Falha": ("#d62728", "--"),
                                  "Eixo de dobra": ("#9467bd", "-.")}.get(feat["type"], ("#333333", "-"))
                         ax.plot([p[0] for p in feat["vertices"]], [p[1] for p in feat["vertices"]],
                                 color=style[0], linestyle=style[1], linewidth=1.2)
+                for dip in self.dip_lines:
+                    if dip.get("section", section_key) == section_key and len(dip.get("vertices", [])) >= 2:
+                        ax.plot([p[0] for p in dip["vertices"]], [p[1] for p in dip["vertices"]],
+                                color="#8b1a1a", linestyle="-.", linewidth=1.4, marker=">", markevery=[-1])
                 ax.set_title(str(row.get("nome", row.get("NOME", f"Seção {idx}"))))
                 ax.set_xlabel("Distância ao longo da seção (unidade do CRS)")
                 ax.set_ylabel("Elevação (m)")
@@ -1003,8 +1016,8 @@ class GeoSectionWindow(QMainWindow):
             self.error(f"Falha ao compor prancha: {exc}")
 
     def export_vector_data(self):
-        if not self.deposits and not self.features:
-            self.error("Não há polígonos ou feições para exportar.")
+        if not self.deposits and not self.features and not self.lithologies and not self.dip_lines:
+            self.error("Não há polígonos, litologias ou feições para exportar.")
             return
         path, _ = QFileDialog.getSaveFileName(self, "Exportar dados vetoriais",
                                                "elementos_secao.geojson",
@@ -1019,9 +1032,16 @@ class GeoSectionWindow(QMainWindow):
                     for dep in self.deposits:
                         for n, (x, z) in enumerate(dep["vertices"], 1):
                             writer.writerow(["Deposito", dep["name"], dep.get("lithology", ""), n, x, z])
+                    for lith in self.lithologies:
+                        for n, (x, z) in enumerate(lith["vertices"], 1):
+                            writer.writerow(["Litologia", lith["name"], lith.get("name", ""), n, x, z])
                     for feat in self.features:
                         for n, (x, z) in enumerate(feat["vertices"], 1):
                             writer.writerow([feat["type"], feat["name"], "", n, x, z])
+                    for dip in self.dip_lines:
+                        for n, (x, z) in enumerate(dip["vertices"], 1):
+                            writer.writerow(["Mergulho de camada", dip["name"],
+                                f'{dip.get("angle", 0):.1f} graus', n, x, z])
             else:
                 from shapely.geometry import mapping
                 features = []
@@ -1031,10 +1051,23 @@ class GeoSectionWindow(QMainWindow):
                         "nome": dep["name"], "litologia": dep.get("lithology", ""),
                         "area_secao": self.polygon_area(dep["vertices"])},
                         "geometry": mapping(Polygon(ring))})
+                for lith in self.lithologies:
+                    if len(lith.get("vertices", [])) >= 3:
+                        ring = lith["vertices"] + [lith["vertices"][0]]
+                        features.append({"type": "Feature", "properties": {"tipo": "Litologia",
+                            "nome": lith.get("name", ""), "cor": lith.get("color", ""),
+                            "secao": lith.get("section", ""),
+                            "area_secao": self.polygon_area(lith["vertices"])},
+                            "geometry": mapping(Polygon(ring))})
                 for feat in self.features:
                     features.append({"type": "Feature", "properties": {"tipo": feat["type"],
-                        "nome": feat["name"]},
+                        "nome": feat["name"], "secao": feat.get("section", "")},
                         "geometry": mapping(LineString(feat["vertices"]))})
+                for dip in self.dip_lines:
+                    features.append({"type": "Feature", "properties": {"tipo": "Mergulho de camada",
+                        "nome": dip.get("name", ""), "angulo": dip.get("angle", 0),
+                        "sentido": dip.get("direction", ""), "secao": dip.get("section", "")},
+                        "geometry": mapping(LineString(dip["vertices"]))})
                 Path(path).write_text(json.dumps({"type": "FeatureCollection",
                     "features": features}, ensure_ascii=False, indent=2), encoding="utf-8")
             self.status.setText(f"Dados vetoriais exportados: {path}")
@@ -1051,7 +1084,7 @@ class GeoSectionWindow(QMainWindow):
             return
         data = {"format_version": 2, "contours": self.contour_path, "dem": self.dem_path,
                 "sections": self.section_path, "section_index": self.section_combo.currentData(),
-                "deposits": self.deposits, "structures": self.structures, "structures_path": self.structures_path, "features": self.features, "lithologies": self.lithologies, "profile_base": self.profile_base, "vertical_exaggeration": self.vertical_exaggeration}
+                "deposits": self.deposits, "structures": self.structures, "structures_path": self.structures_path, "features": self.features, "lithologies": self.lithologies, "dip_lines": self.dip_lines, "profile_base": self.profile_base, "vertical_exaggeration": self.vertical_exaggeration}
         try:
             Path(path).write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
             self.project_path = path
@@ -1077,6 +1110,18 @@ class GeoSectionWindow(QMainWindow):
             self.structures_path = data.get("structures_path")
             self.features = data.get("features", [])
             self.lithologies = data.get("lithologies", [])
+            self.dip_lines = data.get("dip_lines", [])
+            # Migra linhas de mergulho criadas por versões anteriores, que eram
+            # armazenadas incorretamente como contatos geológicos.
+            legacy_dips = [f for f in self.features if f.get("type") == "Contato" and "dip_angle" in f]
+            for feat in legacy_dips:
+                pts = feat.get("vertices", [])
+                self.dip_lines.append({"type": "Mergulho de camada",
+                    "section": feat.get("section", "default"), "name": feat.get("name", "Mergulho"),
+                    "angle": float(feat.get("dip_angle", 0)),
+                    "direction": "Legado", "vertices": pts})
+            if legacy_dips:
+                self.features = [f for f in self.features if f not in legacy_dips]
             self.profile_base = data.get("profile_base")
             self.vertical_exaggeration = data.get("vertical_exaggeration", 1.0)
             self.section_combo.clear()
