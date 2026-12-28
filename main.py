@@ -2,6 +2,7 @@ import json
 import sys
 import csv
 import math
+import shutil
 from pathlib import Path
 
 import geopandas as gpd
@@ -1652,71 +1653,203 @@ class GeoSectionWindow(QMainWindow):
         except Exception as exc:
             self.error(f"Falha ao exportar dados vetoriais: {exc}")
 
+    def _copy_project_asset(self, source_path, project_dir, role):
+        if not source_path:
+            return None
+        source = Path(source_path).expanduser().resolve()
+        if not source.exists():
+            raise FileNotFoundError(f"Arquivo de origem não encontrado: {source}")
+        asset_dir = project_dir / (project_dir.stem + "_dados") / role
+        asset_dir.mkdir(parents=True, exist_ok=True)
+        if source.suffix.lower() == ".shp":
+            # Copia o conjunto completo do shapefile (SHP, SHX, DBF, PRJ, CPG etc.).
+            for member in source.parent.glob(source.stem + ".*"):
+                if member.is_file():
+                    shutil.copy2(member, asset_dir / member.name)
+            copied = asset_dir / source.name
+            if not copied.exists():
+                raise FileNotFoundError(f"Não foi possível copiar o shapefile: {source}")
+        else:
+            copied = asset_dir / source.name
+            if source != copied.resolve():
+                shutil.copy2(source, copied)
+        return str(copied.relative_to(project_dir.parent))
+
+    def _resolve_project_asset(self, stored_path, project_dir):
+        if not stored_path:
+            return None
+        candidate = Path(stored_path)
+        if not candidate.is_absolute():
+            candidate = project_dir.parent / candidate
+        candidate = candidate.resolve()
+        if not candidate.exists():
+            raise FileNotFoundError(
+                f"Arquivo vinculado ao projeto não encontrado: {stored_path}. "
+                "Verifique se a pasta de dados do projeto foi mantida junto ao arquivo .geosection."
+            )
+        return str(candidate)
+
     def save_project(self):
-        if not self.contour_path or not self.section_path:
-            self.error("Carregue curvas e linhas de seção antes de salvar.")
+        if self.contours is None or self.sections is None or not self.contour_path or not self.section_path:
+            self.error("Carregue as curvas de nível e as linhas de seção antes de salvar o projeto.")
             return
-        path, _ = QFileDialog.getSaveFileName(self, "Salvar projeto", "projeto.geosection",
-                                               "Projeto GeoSection (*.geosection)")
+        if self.project_path and Path(self.project_path).exists():
+            path = self.project_path
+        else:
+            path, _ = QFileDialog.getSaveFileName(
+                self, "Salvar projeto GeoSection", "projeto.geosection",
+                "Projeto GeoSection (*.geosection)")
         if not path:
             return
-        data = {"format_version": 2, "contours": self.contour_path, "dem": self.dem_path,
-                "sections": self.section_path, "section_index": self.section_combo.currentData(),
-                "deposits": self.deposits, "structures": self.structures, "structures_path": self.structures_path, "features": self.features, "lithologies": self.lithologies, "dip_lines": self.dip_lines, "boreholes": self.boreholes, "layout_config": self.layout_config, "profile_base": self.profile_base, "vertical_exaggeration": self.vertical_exaggeration}
+        project_file = Path(path).expanduser().resolve()
+        if project_file.suffix.lower() != ".geosection":
+            project_file = project_file.with_suffix(".geosection")
         try:
-            Path(path).write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
-            self.project_path = path
-            self.status.setText(f"Projeto salvo: {path}")
+            project_file.parent.mkdir(parents=True, exist_ok=True)
+            assets = {
+                "contours": self._copy_project_asset(self.contour_path, project_file, "curvas"),
+                "sections": self._copy_project_asset(self.section_path, project_file, "secoes"),
+                "dem": self._copy_project_asset(self.dem_path, project_file, "mde") if self.dem_path else None,
+                "structures_path": self._copy_project_asset(self.structures_path, project_file, "estruturas") if self.structures_path else None,
+            }
+            data = {
+                "format_version": 3,
+                "assets": assets,
+                # Mantém os campos antigos para compatibilidade com projetos v1/v2.
+                "contours": assets["contours"], "sections": assets["sections"],
+                "dem": assets["dem"], "structures_path": assets["structures_path"],
+                "section_index": self.section_combo.currentData(),
+                "section_name": self.section_combo.currentText(),
+                "profile": self.profile,
+                "deposits": self.deposits, "structures": self.structures,
+                "features": self.features, "lithologies": self.lithologies,
+                "dip_lines": self.dip_lines, "boreholes": self.boreholes,
+                "layout_config": self.layout_config, "profile_base": self.profile_base,
+                "vertical_exaggeration": self.vertical_exaggeration,
+                "snap_enabled": self.snap_enabled,
+                "view_limits": {
+                    "x": list(self.ax.get_xlim()), "y": list(self.ax.get_ylim())
+                } if self.profile else None,
+                "in_progress": {
+                    "current_polygon": self.current_polygon,
+                    "current_feature": self.current_feature,
+                    "current_feature_type": self.current_feature_type,
+                    "current_lithology_polygon": self.current_lithology_polygon,
+                    "draw_mode": self.draw_mode,
+                    "feature_mode": self.feature_mode,
+                    "lithology_draw_mode": self.lithology_draw_mode,
+                },
+            }
+            temporary = project_file.with_suffix(project_file.suffix + ".tmp")
+            temporary.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+            temporary.replace(project_file)
+            self.project_path = str(project_file)
+            self.contour_path = self._resolve_project_asset(assets["contours"], project_file)
+            self.section_path = self._resolve_project_asset(assets["sections"], project_file)
+            self.dem_path = self._resolve_project_asset(assets["dem"], project_file) if assets["dem"] else None
+            self.structures_path = self._resolve_project_asset(assets["structures_path"], project_file) if assets["structures_path"] else None
+            self.setWindowTitle(f"GeoSection — {project_file.name}")
+            self.status.setText(f"Projeto salvo com dados vinculados: {project_file}")
         except Exception as exc:
-            self.error(f"Falha ao salvar projeto: {exc}")
+            self.error(f"Falha ao salvar o projeto: {exc}")
 
     def open_project(self):
-        path, _ = QFileDialog.getOpenFileName(self, "Abrir projeto", "", "Projeto GeoSection (*.geosection)")
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Abrir projeto", "", "Projeto GeoSection (*.geosection)")
         if not path:
             return
+        project_file = Path(path).expanduser().resolve()
         try:
-            data = json.loads(Path(path).read_text(encoding="utf-8"))
-            contours_path, sections_path = data["contours"], data["sections"]
-            if not Path(contours_path).exists() or not Path(sections_path).exists():
-                raise FileNotFoundError("Não foi possível localizar um dos shapefiles salvos no projeto.")
-            self.contours = gpd.read_file(contours_path, engine="pyogrio")
-            self.sections = gpd.read_file(sections_path, engine="pyogrio")
+            data = json.loads(project_file.read_text(encoding="utf-8"))
+            assets = data.get("assets", {})
+            contours_path = self._resolve_project_asset(
+                assets.get("contours", data.get("contours")), project_file)
+            sections_path = self._resolve_project_asset(
+                assets.get("sections", data.get("sections")), project_file)
+            dem_stored = assets.get("dem", data.get("dem"))
+            structures_stored = assets.get("structures_path", data.get("structures_path"))
+            dem_path = self._resolve_project_asset(dem_stored, project_file) if dem_stored else None
+            structures_path = self._resolve_project_asset(structures_stored, project_file) if structures_stored else None
+
+            # Carrega primeiro em variáveis locais: um erro não destrói o projeto já aberto.
+            contours = gpd.read_file(contours_path, engine="pyogrio")
+            sections = gpd.read_file(sections_path, engine="pyogrio")
+            if contours.empty or sections.empty:
+                raise ValueError("O arquivo de curvas ou de seções está vazio.")
+            if contours.crs is None or sections.crs is None:
+                raise ValueError("As curvas e as linhas de seção precisam possuir CRS definido.")
+
+            self.contours, self.sections = contours, sections
             self.contour_path, self.section_path = contours_path, sections_path
-            self.dem_path = data.get("dem") if data.get("dem") and Path(data.get("dem")).exists() else None
+            self.dem_path, self.structures_path = dem_path, structures_path
             self.deposits = data.get("deposits", [])
             self.structures = data.get("structures", [])
-            self.structures_path = data.get("structures_path")
             self.features = data.get("features", [])
             self.lithologies = data.get("lithologies", [])
             self.dip_lines = data.get("dip_lines", [])
             self.boreholes = data.get("boreholes", [])
             self.layout_config = data.get("layout_config", self.layout_config)
-            # Migra linhas de mergulho criadas por versões anteriores, que eram
-            # armazenadas incorretamente como contatos geológicos.
-            legacy_dips = [f for f in self.features if f.get("type") == "Contato" and "dip_angle" in f]
+            self.profile_base = data.get("profile_base")
+            self.vertical_exaggeration = float(data.get("vertical_exaggeration", 1.0))
+            self.snap_enabled = bool(data.get("snap_enabled", True))
+            self.btn_snap.setChecked(self.snap_enabled)
+            self.btn_snap.setText("Imã: ativado" if self.snap_enabled else "Imã: desativado")
+
+            legacy_dips = [f for f in self.features
+                           if f.get("type") == "Contato" and "dip_angle" in f]
             for feat in legacy_dips:
-                pts = feat.get("vertices", [])
-                self.dip_lines.append({"type": "Mergulho de camada",
-                    "section": feat.get("section", "default"), "name": feat.get("name", "Mergulho"),
+                self.dip_lines.append({
+                    "type": "Mergulho de camada",
+                    "section": feat.get("section", "default"),
+                    "name": feat.get("name", "Mergulho"),
                     "angle": float(feat.get("dip_angle", 0)),
-                    "direction": "Legado", "vertices": pts})
+                    "direction": "Legado", "vertices": feat.get("vertices", [])
+                })
             if legacy_dips:
                 self.features = [f for f in self.features if f not in legacy_dips]
-            self.profile_base = data.get("profile_base")
-            self.vertical_exaggeration = data.get("vertical_exaggeration", 1.0)
+
+            self.section_combo.blockSignals(True)
             self.section_combo.clear()
             field = next((f for f in ("nome", "NOME", "name", "NAME", "id", "ID")
                           if f in self.sections.columns), None)
             for pos, (idx, row) in enumerate(self.sections.iterrows()):
-                self.section_combo.addItem(str(row[field]) if field else f"Seção {pos+1}", idx)
+                label = str(row[field]) if field else f"Seção {pos+1}"
+                self.section_combo.addItem(label, idx)
             target = data.get("section_index")
-            pos = self.section_combo.findData(target)
-            if pos >= 0:
-                self.section_combo.setCurrentIndex(pos)
-            self.project_path = path
+            selected = self.section_combo.findData(target)
+            if selected >= 0:
+                self.section_combo.setCurrentIndex(selected)
+            self.section_combo.blockSignals(False)
+
+            self.project_path = str(project_file)
+            self.profile = data.get("profile")
+            if self.profile:
+                # O perfil amostrado é restaurado diretamente, sem exigir novo processamento.
+                self._redraw()
+            else:
+                # Compatibilidade com projetos antigos que não armazenavam o perfil.
+                self.plot_profile()
+
+            progress = data.get("in_progress", {})
+            self.current_polygon = progress.get("current_polygon", [])
+            self.current_feature = progress.get("current_feature", [])
+            self.current_feature_type = progress.get("current_feature_type", "Contato")
+            self.current_lithology_polygon = progress.get("current_lithology_polygon", [])
+            self.draw_mode = bool(progress.get("draw_mode", False))
+            self.feature_mode = bool(progress.get("feature_mode", False))
+            self.lithology_draw_mode = bool(progress.get("lithology_draw_mode", False))
+            self.edit_mode = self.feature_edit_mode = self.lithology_edit_mode = False
+            self.dragging = False
+
             self._refresh_controls()
-            self.plot_profile()
-            self.status.setText(f"Projeto aberto: {path}")
+            self._redraw()
+            limits = data.get("view_limits")
+            if limits and self.profile:
+                self.ax.set_xlim(limits.get("x", self.ax.get_xlim()))
+                self.ax.set_ylim(limits.get("y", self.ax.get_ylim()))
+                self.canvas.draw_idle()
+            self.setWindowTitle(f"GeoSection — {project_file.name}")
+            self.status.setText(f"Projeto retomado: {project_file}")
         except Exception as exc:
             self.error(f"Não foi possível abrir o projeto: {exc}")
 
