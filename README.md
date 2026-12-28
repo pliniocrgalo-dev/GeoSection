@@ -3,7 +3,7 @@
 Aplicativo desktop para elaboração de seções geológicas.
 
 ## Recursos implementados no código
-- Importação de curvas de nível e linhas de seção em Shapefile.
+- Importação de curvas de nível e linhas de seção em Shapefile e de MDE em GeoTIFF, com amostragem do terreno ao longo da seção.
 - Seleção de seção por atributo e geração de perfil pelas interseções com curvas de nível.
 - Desenho, identificação, coloração e edição de vértices de polígonos de depósitos.
 - Cálculo de área planar da seção pelo método de Shoelace, com exibição em unidade² e hectares.
@@ -29,7 +29,7 @@ X,Y,DIP,DIP_DIRECTION
 
 ## Limitações e próximas etapas
 - A área calculada é a área da seção vertical (distância horizontal × elevação), não a área em planta nem o volume do depósito. O CRS deve usar unidade métrica para os rótulos m²/ha serem válidos.
-- O perfil ainda é uma interpolação linear entre cotas cruzadas pela seção; não equivale a uma amostragem contínua de um MDE. O tratamento de geometrias coincidentes e a interpolação por raster/MDE precisam de desenvolvimento e validação.
+- Sem MDE, o perfil é uma interpolação linear entre cotas cruzadas pela seção. Com MDE GeoTIFF, o programa amostra o raster ao longo da linha com intervalo definido pelo usuário. O tratamento de rasters com múltiplas bandas, diferentes métodos de reamostragem e bordas/nodata ainda exige validação.
 - A importação estrutural assume que X/Y do CSV estão no CRS das curvas de nível e que DIP_DIRECTION é azimute da direção de mergulho.
 - Ainda serão incorporados: composição cartográfica completa das pranchas (com geologia, legenda, quadro de áreas, escala gráfica e layout configurável); edição e classificação avançada de unidades litológicas; exportação CAD/GIS georreferenciada; interpolação de superfície mais robusta; e ferramentas de edição com seleção de todos os objetos.
 - O código e o instalador precisam passar por testes com diferentes CRS e dados reais antes de serem considerados prontos para uso técnico final.
