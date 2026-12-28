@@ -15,7 +15,7 @@ from shapely.geometry import LineString, Point, Polygon
 
 from PySide6.QtWidgets import (
     QApplication, QComboBox, QFileDialog, QLabel, QMainWindow, QMessageBox,
-    QPushButton, QHBoxLayout, QVBoxLayout, QWidget, QInputDialog, QTableWidget,
+    QPushButton, QHBoxLayout, QVBoxLayout, QGridLayout, QWidget, QInputDialog, QTableWidget,
     QTableWidgetItem, QDialog, QDialogButtonBox, QFormLayout, QLineEdit,
     QColorDialog
 )
@@ -56,12 +56,17 @@ class GeoSectionWindow(QMainWindow):
         root = QWidget()
         self.setCentralWidget(root)
         layout = QVBoxLayout(root)
-        toolbar = QHBoxLayout()
+        toolbar_widget = QWidget()
+        toolbar = QGridLayout(toolbar_widget)
+        toolbar.setContentsMargins(4, 4, 4, 4)
+        toolbar.setHorizontalSpacing(6)
+        toolbar.setVerticalSpacing(6)
+
         self.btn_contours = QPushButton("Abrir curvas (SHP)")
         self.btn_dem = QPushButton("Abrir MDE (GeoTIFF)")
         self.btn_sections = QPushButton("Abrir seções (SHP)")
         self.section_combo = QComboBox()
-        self.section_combo.setMinimumWidth(130)
+        self.section_combo.setMinimumWidth(150)
         self.btn_profile = QPushButton("Gerar perfil")
         self.btn_draw = QPushButton("Desenhar depósito")
         self.btn_finish = QPushButton("Concluir polígono")
@@ -72,7 +77,7 @@ class GeoSectionWindow(QMainWindow):
         self.btn_project_save = QPushButton("Salvar projeto")
         self.btn_export = QPushButton("Exportar seção")
         self.btn_structures = QPushButton("Importar estruturas (CSV)")
-        self.btn_feature = QPushButton("Desenhar contato/falha/dobra")
+        self.btn_feature = QPushButton("Desenhar contato / falha / dobra")
         self.btn_finish_feature = QPushButton("Concluir feição")
         self.btn_layout = QPushButton("Prancha: todas as seções (PDF)")
         self.btn_scale = QPushButton("Escala / exagero vertical")
@@ -80,12 +85,30 @@ class GeoSectionWindow(QMainWindow):
         self.btn_export_geo = QPushButton("Exportar dados vetoriais")
         self.btn_edit_features = QPushButton("Editar feições lineares")
         self.btn_delete_feature = QPushButton("Excluir feição linear")
-        for w in (self.btn_contours, self.btn_dem, self.btn_sections, QLabel("Seção:"), self.section_combo,
-                  self.btn_profile, self.btn_draw, self.btn_finish, self.btn_undo,
-                  self.btn_edit, self.btn_delete, self.btn_project_open,
-                  self.btn_project_save, self.btn_structures, self.btn_feature, self.btn_finish_feature, self.btn_scale, self.btn_measure, self.btn_layout, self.btn_export_geo, self.btn_edit_features, self.btn_delete_feature, self.btn_export):
-            toolbar.addWidget(w)
-        layout.addLayout(toolbar)
+
+        toolbar_items = [
+            self.btn_contours, self.btn_dem, self.btn_sections,
+            QLabel("Seção:"), self.section_combo, self.btn_profile,
+            self.btn_draw, self.btn_finish, self.btn_undo, self.btn_edit,
+            self.btn_delete, self.btn_project_open, self.btn_project_save,
+            self.btn_structures, self.btn_feature, self.btn_finish_feature,
+            self.btn_scale, self.btn_measure, self.btn_layout,
+            self.btn_export_geo, self.btn_edit_features,
+            self.btn_delete_feature, self.btn_export
+        ]
+        for index, widget in enumerate(toolbar_items):
+            row, column = divmod(index, 6)
+            toolbar.addWidget(widget, row, column)
+            if isinstance(widget, QPushButton):
+                widget.setMinimumHeight(34)
+                widget.setMinimumWidth(155)
+                widget.setToolTip(widget.text())
+                widget.setSizePolicy(widget.sizePolicy().horizontalPolicy(),
+                                     widget.sizePolicy().verticalPolicy())
+        for column in range(6):
+            toolbar.setColumnStretch(column, 1)
+        layout.addWidget(toolbar_widget)
+
 
         self.status = QLabel("Carregue curvas de nível e linhas de seção para começar.")
         layout.addWidget(self.status)
