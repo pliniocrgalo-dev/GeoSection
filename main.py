@@ -1061,13 +1061,14 @@ class GeoSectionWindow(QMainWindow):
             idx = selector.currentData()
             if QMessageBox.question(dialog, "Confirmar exclusão", "Excluir o furo selecionado?") == QMessageBox.StandardButton.Yes:
                 self.boreholes.pop(idx)
+                selector.setItemData(selector.currentIndex(), -1)
                 dialog.accept()
                 self._redraw()
         delete_btn.clicked.connect(delete_current)
         if dialog.exec() == QDialog.DialogCode.Accepted:
             # If deletion already occurred, the selected object no longer exists.
             idx = selector.currentData()
-            if idx is not None and idx < len(self.boreholes):
+            if idx is not None and idx >= 0 and idx < len(self.boreholes):
                 hole = self.boreholes[idx]
                 try:
                     station, top, width = float(station_edit.text()), float(top_edit.text()), float(width_edit.text())
@@ -1105,7 +1106,7 @@ class GeoSectionWindow(QMainWindow):
             lith = self.lithologies[idx]
             table.setItem(row, 0, QTableWidgetItem(lith.get("name", "")))
             table.setItem(row, 1, QTableWidgetItem(lith.get("color", "#d9e6c3")))
-            table.setItem(row, 2, QTableWidgetItem(str(len(lith.get("vertices", []))))
+            table.setItem(row, 2, QTableWidgetItem(str(len(lith.get("vertices", [])))))
             table.item(row, 2).setFlags(table.item(row, 2).flags() & ~Qt.ItemFlag.ItemIsEditable)
         outer.addWidget(table)
         outer.addWidget(QLabel("Para alterar os limites, feche esta janela e use 'Editar limites das litologias' para arrastar os vértices no perfil."))
