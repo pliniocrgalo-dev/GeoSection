@@ -455,6 +455,11 @@ class GeoSectionWindow(QMainWindow):
                 cy = sum(p[1] for p in ring) / len(ring)
                 self.ax.text(cx, cy, lith.get("name", "Litologia"),
                              ha="center", va="center", fontsize=8, zorder=7)
+                if self.layout_config.get("show_area", True) and self.profile:
+                    area_m2 = self._polygon_area_m2(ring)
+                    self.ax.text(cx, cy - max(self.ax.get_ylim()[1]-self.ax.get_ylim()[0], 1)*0.035,
+                                 f"Área: {area_m2:,.1f} m² | {area_m2/10000:.4f} ha",
+                                 ha="center", va="top", fontsize=7, zorder=7)
         if self.current_lithology_polygon:
             self.ax.plot([p[0] for p in self.current_lithology_polygon],
                          [p[1] for p in self.current_lithology_polygon],
@@ -976,6 +981,14 @@ class GeoSectionWindow(QMainWindow):
             for item in group:
                 if item.get("section", active) == active:
                     candidates.extend(tuple(v) for v in item.get("vertices", []))
+        if self.profile:
+            candidates.extend((float(x), float(z)) for x, z in zip(self.profile.get("distance", []), self.profile.get("elevation", [])))
+        for hole in self.boreholes:
+            if hole.get("section", active) == active:
+                candidates.append((float(hole.get("station", 0.0)), float(hole.get("top_elevation", 0.0))))
+        for st in self.structures:
+            if st.get("section", active) == active:
+                candidates.append((float(st.get("station", 0.0)), float(st.get("elevation", 0.0))))
         if not candidates: return point
         px, py = self.ax.transData.transform(point)
         best, best_dist = None, float("inf")
