@@ -36,6 +36,10 @@ class GeoSectionWindow(QMainWindow):
         self.deposits = []
         self.structures = []
         self.structures_path = None
+        self.features = []
+        self.feature_mode = False
+        self.current_feature = []
+        self.current_feature_type = "Contato"
         self.current_polygon = []
         self.draw_mode = False
         self.selected_vertex = None
@@ -60,10 +64,12 @@ class GeoSectionWindow(QMainWindow):
         self.btn_project_save = QPushButton("Salvar projeto")
         self.btn_export = QPushButton("Exportar seção")
         self.btn_structures = QPushButton("Importar estruturas (CSV)")
+        self.btn_feature = QPushButton("Desenhar contato/falha/dobra")
+        self.btn_finish_feature = QPushButton("Concluir feição")
         for w in (self.btn_contours, self.btn_sections, QLabel("Seção:"), self.section_combo,
                   self.btn_profile, self.btn_draw, self.btn_finish, self.btn_undo,
                   self.btn_edit, self.btn_delete, self.btn_project_open,
-                  self.btn_project_save, self.btn_structures, self.btn_export):
+                  self.btn_project_save, self.btn_structures, self.btn_feature, self.btn_finish_feature, self.btn_export):
             toolbar.addWidget(w)
         layout.addLayout(toolbar)
 
@@ -90,6 +96,8 @@ class GeoSectionWindow(QMainWindow):
         self.btn_project_save.clicked.connect(self.save_project)
         self.btn_export.clicked.connect(self.export_section)
         self.btn_structures.clicked.connect(self.load_structures)
+        self.btn_feature.clicked.connect(self.start_feature)
+        self.btn_finish_feature.clicked.connect(self.finish_feature)
         self.canvas.mpl_connect("button_press_event", self.on_mouse_press)
         self.canvas.mpl_connect("motion_notify_event", self.on_mouse_move)
         self.canvas.mpl_connect("button_release_event", self.on_mouse_release)
@@ -107,6 +115,7 @@ class GeoSectionWindow(QMainWindow):
         self.btn_profile.setEnabled(ready)
         self.btn_draw.setEnabled(self.profile is not None and not self.draw_mode)
         self.btn_finish.setEnabled(self.draw_mode)
+        self.btn_finish_feature.setEnabled(self.feature_mode)
         self.btn_undo.setEnabled(self.draw_mode and bool(self.current_polygon))
         self.btn_edit.setEnabled(bool(self.deposits))
         self.btn_delete.setEnabled(bool(self.deposits))
@@ -226,6 +235,19 @@ class GeoSectionWindow(QMainWindow):
             self.ax.set_xlabel("Distância ao longo da seção (unidade do CRS)")
             self.ax.set_ylabel("Elevação (m)")
             self.ax.grid(True, alpha=0.25)
+        for feat in self.features:
+            pts = feat["vertices"]
+            if len(pts) >= 2:
+                style = {"Contato": ("#1f77b4", "-"), "Falha": ("#d62728", "--"),
+                         "Eixo de dobra": ("#9467bd", "-.")}.get(feat["type"], ("#333333", "-"))
+                self.ax.plot([p[0] for p in pts], [p[1] for p in pts],
+                             color=style[0], linestyle=style[1], linewidth=2.0, zorder=5)
+                mid = pts[len(pts)//2]
+                self.ax.annotate(feat["name"], mid, fontsize=8, color=style[0])
+        if self.current_feature:
+            self.ax.plot([p[0] for p in self.current_feature],
+                         [p[1] for p in self.current_feature],
+                         color="#222222", linestyle=":", marker="o", zorder=8)
         for st in self.structures:
             x0, z0 = st["station"], st["elevation"]
             half = st.get("half_length", 5.0)
@@ -276,6 +298,10 @@ class GeoSectionWindow(QMainWindow):
         point = (float(event.xdata), float(event.ydata))
         if self.draw_mode and event.button == MouseButton.LEFT:
             self.current_polygon.append(point)
+            self._redraw()
+            return
+        if self.feature_mode and event.button == MouseButton.LEFT:
+            self.current_feature.append(point)
             self._redraw()
             return
         if self.edit_mode and event.button == MouseButton.LEFT:
@@ -361,7 +387,45 @@ class GeoSectionWindow(QMainWindow):
             self._redraw()
             self._refresh_controls()
 
+    def start_feature(self):
+        if not self.profile:
+            self.error("Gere o perfil topográfico antes de desenhar feições.")
+            return
+        kind, ok = QInputDialog.getItem(self, "Tipo de feição",
+                                        "Selecione o elemento geológico:",
+                                        ["Contato", "Falha", "Eixo de dobra"], 0, False)
+        if not ok:
+            return
+        self.current_feature_type = kind
+        self.current_feature = []
+        self.feature_mode = True
+        self.draw_mode = False
+        self.edit_mode = False
+        self.status.setText(f"Desenho de {kind}: clique para adicionar pontos e conclua a feição.")
+        self._refresh_controls()
+
+    def finish_feature(self):
+        if len(self.current_feature) < 2:
+            self.error("Uma feição linear precisa de pelo menos dois pontos.")
+            return
+        name, ok = QInputDialog.getText(self, "Identificação", "Nome/rótulo da feição:")
+        if not ok:
+            return
+        self.features.append({"type": self.current_feature_type,
+                              "name": name.strip() or self.current_feature_type,
+                              "vertices": [list(p) for p in self.current_feature]})
+        self.current_feature = []
+        self.feature_mode = False
+        self._redraw()
+        self.status.setText(f"Feição {self.current_feature_type} adicionada.")
+        self._refresh_controls()
+
     def on_key(self, event):
+        if event.key == "escape" and self.feature_mode:
+            self.current_feature = []
+            self.feature_mode = False
+            self._redraw()
+            self._refresh_controls()
         if event.key == "escape" and self.draw_mode:
             self.current_polygon = []
             self.draw_mode = False
@@ -491,7 +555,7 @@ class GeoSectionWindow(QMainWindow):
             return
         data = {"format_version": 2, "contours": self.contour_path,
                 "sections": self.section_path, "section_index": self.section_combo.currentData(),
-                "deposits": self.deposits, "structures": self.structures, "structures_path": self.structures_path}
+                "deposits": self.deposits, "structures": self.structures, "structures_path": self.structures_path, "features": self.features}
         try:
             Path(path).write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
             self.project_path = path
@@ -514,6 +578,7 @@ class GeoSectionWindow(QMainWindow):
             self.deposits = data.get("deposits", [])
             self.structures = data.get("structures", [])
             self.structures_path = data.get("structures_path")
+            self.features = data.get("features", [])
             self.section_combo.clear()
             field = next((f for f in ("nome", "NOME", "name", "NAME", "id", "ID")
                           if f in self.sections.columns), None)
