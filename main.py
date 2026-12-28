@@ -973,6 +973,12 @@ class GeoSectionWindow(QMainWindow):
             fault_type, accepted = QInputDialog.getItem(self, "Classificação da falha", "Tipo de falha:", ["Normal", "Inversa"], 0, False)
             if not accepted: return
             kind = "Falha " + fault_type.lower()
+            side_label = "bloco abatido" if fault_type == "Normal" else "bloco elevado"
+            side, accepted = QInputDialog.getItem(self, "Lado do símbolo cartográfico",
+                "Indique o lado do " + side_label + " em relação ao sentido do traçado:",
+                ["À direita", "À esquerda"], 0, False)
+            if not accepted: return
+            self.current_fault_side = side
         self.current_feature_type = kind
         self.contact_dip_config = None
         if kind == "Contato":
@@ -1005,7 +1011,8 @@ class GeoSectionWindow(QMainWindow):
             return
         self.features.append({"type": self.current_feature_type, "section": self._active_section_key(),
                               "name": name.strip() or self.current_feature_type,
-                              "vertices": [list(p) for p in self.current_feature]})
+                              "vertices": [list(p) for p in self.current_feature],
+                              "symbol_side": getattr(self, "current_fault_side", "À direita")})
         self.current_feature = []
         self.feature_mode = False
         self._redraw()
