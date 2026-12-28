@@ -48,6 +48,11 @@ class GeoSectionWindow(QMainWindow):
         self.current_feature = []
         self.current_feature_type = "Contato"
         self.current_polygon = []
+        self.current_lithology_polygon = []
+        self.lithology_draw_mode = False
+        self.snap_enabled = True
+        self.snap_tolerance_px = 12
+        self.contact_dip_config = None
         self.draw_mode = False
         self.selected_vertex = None
         self.dragging = False
@@ -103,6 +108,12 @@ class GeoSectionWindow(QMainWindow):
         self.btn_edit_boreholes = QPushButton("Editar / excluir furos")
         self.btn_edit_lithologies = QPushButton("Editar litologias")
         self.btn_lithology_vertices = QPushButton("Editar limites das litologias")
+        self.btn_draw_lithology = QPushButton("Desenhar litologia manual")
+        self.btn_finish_lithology = QPushButton("Concluir litologia")
+        self.btn_snap = QPushButton("Imã: ativado")
+        self.btn_snap.setCheckable(True)
+        self.btn_snap.setChecked(True)
+        self.btn_section_distances = QPushButton("Distância entre seções")
 
         toolbar_items = [
             self.btn_contours, self.btn_dem, self.btn_sections,
@@ -113,7 +124,8 @@ class GeoSectionWindow(QMainWindow):
             self.btn_scale, self.btn_measure, self.btn_layout,
             self.btn_export_geo, self.btn_edit_features,
             self.btn_delete_feature, self.btn_export, self.btn_base, self.btn_lithology, self.btn_dip, self.btn_borehole, self.btn_borehole_csv, self.btn_layout_edit, self.btn_edit_boreholes,
-            self.btn_edit_lithologies, self.btn_lithology_vertices
+            self.btn_edit_lithologies, self.btn_lithology_vertices,
+            self.btn_draw_lithology, self.btn_finish_lithology, self.btn_snap, self.btn_section_distances
         ]
         for index, widget in enumerate(toolbar_items):
             row, column = divmod(index, 6)
@@ -172,6 +184,10 @@ class GeoSectionWindow(QMainWindow):
         self.btn_edit_boreholes.clicked.connect(self.edit_boreholes)
         self.btn_edit_lithologies.clicked.connect(self.edit_lithologies)
         self.btn_lithology_vertices.clicked.connect(self.toggle_lithology_edit)
+        self.btn_draw_lithology.clicked.connect(self.start_manual_lithology)
+        self.btn_finish_lithology.clicked.connect(self.finish_manual_lithology)
+        self.btn_snap.toggled.connect(self.toggle_snap)
+        self.btn_section_distances.clicked.connect(self.show_section_distances)
         self.canvas.mpl_connect("button_press_event", self.on_mouse_press)
         self.canvas.mpl_connect("motion_notify_event", self.on_mouse_move)
         self.canvas.mpl_connect("button_release_event", self.on_mouse_release)
@@ -439,6 +455,10 @@ class GeoSectionWindow(QMainWindow):
                 cy = sum(p[1] for p in ring) / len(ring)
                 self.ax.text(cx, cy, lith.get("name", "Litologia"),
                              ha="center", va="center", fontsize=8, zorder=7)
+        if self.current_lithology_polygon:
+            self.ax.plot([p[0] for p in self.current_lithology_polygon],
+                         [p[1] for p in self.current_lithology_polygon],
+                         color="#2e7d32", linestyle=":", marker="o", zorder=9)
         for feat in self.features:
             if feat.get("section", active_section) != active_section:
                 continue
@@ -687,6 +707,7 @@ class GeoSectionWindow(QMainWindow):
             self.borehole_draw_mode = False
             return
         if self.draw_mode and event.button == MouseButton.LEFT:
+            point = self._snap_point(point)
             self.current_polygon.append(point)
             self._redraw()
             return
@@ -706,6 +727,21 @@ class GeoSectionWindow(QMainWindow):
             self._refresh_controls()
             return
         if self.feature_mode and event.button == MouseButton.LEFT:
+            point = self._snap_point(point)
+            if self.current_feature_type == "Contato" and self.contact_dip_config:
+                angle, direction, length = self.contact_dip_config
+                dx = length if direction == "Para a direita" else -length
+                dz = -math.tan(math.radians(angle)) * length
+                label, ok = QInputDialog.getText(self, "Identificação do contato", "Nome/identificação:")
+                if ok:
+                    self.features.append({"type":"Contato","section":self._active_section_key(),
+                        "name":label.strip() or f"Contato {angle:.1f}°",
+                        "vertices":[[point[0],point[1]],[point[0]+dx,point[1]+dz]],"dip_angle":angle})
+                self.contact_dip_config = None
+                self.feature_mode = False
+                self._redraw()
+                self._refresh_controls()
+                return
             self.current_feature.append(point)
             self._redraw()
             return
@@ -718,6 +754,10 @@ class GeoSectionWindow(QMainWindow):
                 p1, p2 = self.measurement_points
                 self.status.setText(f"ΔX={abs(p2[0]-p1[0]):.2f}; ΔZ={abs(p2[1]-p1[1]):.2f}; "
                                     f"distância no plano={math.hypot(p2[0]-p1[0], p2[1]-p1[1]):.2f}")
+            return
+        if self.lithology_draw_mode and event.button == MouseButton.LEFT:
+            self.current_lithology_polygon.append(self._snap_point(point))
+            self._redraw()
             return
         if self.lithology_edit_mode and event.button == MouseButton.LEFT:
             self._pick_lithology_vertex(point)
@@ -855,6 +895,20 @@ class GeoSectionWindow(QMainWindow):
         if not ok:
             return
         self.current_feature_type = kind
+        self.contact_dip_config = None
+        if kind == "Contato":
+            mode, accepted = QInputDialog.getItem(self, "Método de desenho do contato",
+                "Como deseja traçar o contato?", ["Desenho livre por vértices", "Traçar por ângulo de mergulho"], 0, False)
+            if not accepted:
+                return
+            if mode == "Traçar por ângulo de mergulho":
+                angle, ok = QInputDialog.getDouble(self, "Mergulho do contato", "Ângulo aparente (graus):", 30.0, 0.0, 89.9, 1)
+                if not ok: return
+                direction, ok = QInputDialog.getItem(self, "Sentido do mergulho", "Sentido no perfil:", ["Para a direita", "Para a esquerda"], 0, False)
+                if not ok: return
+                length, ok = QInputDialog.getDouble(self, "Extensão do contato", "Comprimento horizontal (unidade do CRS):", 30.0, 0.1, 100000, 1)
+                if not ok: return
+                self.contact_dip_config = (angle, direction, length)
         self.current_feature = []
         self.feature_mode = True
         self.draw_mode = False
@@ -878,6 +932,96 @@ class GeoSectionWindow(QMainWindow):
         self._redraw()
         self.status.setText(f"Feição {self.current_feature_type} adicionada.")
         self._refresh_controls()
+
+
+    def start_manual_lithology(self):
+        if not self.profile:
+            self.error("Gere o perfil topográfico antes de desenhar litologias.")
+            return
+        active = self._active_section_key()
+        if sum(1 for l in self.lithologies if l.get("section", active) == active) >= 6:
+            self.error("O limite de seis litologias por seção foi atingido.")
+            return
+        self.lithology_draw_mode = True
+        self.current_lithology_polygon = []
+        self.draw_mode = self.feature_mode = self.edit_mode = self.feature_edit_mode = self.lithology_edit_mode = False
+        self.status.setText("Desenho manual de litologia: clique para inserir vértices e use Concluir litologia.")
+
+    def finish_manual_lithology(self):
+        if len(self.current_lithology_polygon) < 3:
+            self.error("A litologia precisa de pelo menos três vértices.")
+            return
+        name, ok = QInputDialog.getText(self, "Identificar litologia", "Nome da litologia:")
+        if not ok: return
+        name = name.strip() or f"Litologia {len(self.lithologies)+1}"
+        color = QColorDialog.getColor(QColor("#d9e6c3"), self, f"Cor de {name}")
+        vertices = [[float(x), float(y)] for x, y in self.current_lithology_polygon]
+        self.lithologies.append({"section":self._active_section_key(), "name":name,
+            "color":color.name() if color.isValid() else "#d9e6c3", "vertices":vertices})
+        self.current_lithology_polygon = []
+        self.lithology_draw_mode = False
+        self._redraw()
+        self.status.setText(f"Litologia {name} criada. Área: {self._polygon_area_m2(vertices):,.2f} m².")
+
+    def toggle_snap(self, enabled):
+        self.snap_enabled = bool(enabled)
+        self.btn_snap.setText("Imã: ativado" if enabled else "Imã: desativado")
+
+    def _snap_point(self, point):
+        if not self.snap_enabled: return point
+        active = self._active_section_key()
+        candidates = []
+        for group in (self.deposits, self.features, self.lithologies):
+            for item in group:
+                if item.get("section", active) == active:
+                    candidates.extend(tuple(v) for v in item.get("vertices", []))
+        if not candidates: return point
+        px, py = self.ax.transData.transform(point)
+        best, best_dist = None, float("inf")
+        for candidate in candidates:
+            cx, cy = self.ax.transData.transform(candidate)
+            dist = math.hypot(px-cx, py-cy)
+            if dist < best_dist: best, best_dist = candidate, dist
+        return tuple(best) if best is not None and best_dist <= self.snap_tolerance_px else point
+
+    def _polygon_area_m2(self, vertices):
+        factor = (self.profile or {}).get("horizontal_to_m", 1.0)
+        return self.polygon_area(vertices) * factor * factor
+
+    def show_section_distances(self):
+        if self.sections is None or self.contours is None:
+            self.error("Carregue as linhas de seção antes de calcular as distâncias.")
+            return
+        try:
+            data = self.sections.to_crs(self.contours.crs) if self.sections.crs != self.contours.crs else self.sections
+            if not self.contours.crs.is_projected:
+                raise ValueError("Use um CRS projetado para obter distâncias métricas.")
+            geoms = []
+            for pos, (_, row) in enumerate(data.iterrows()):
+                geom = row.geometry
+                if geom.geom_type == "MultiLineString": geom = unary_union(geom)
+                name = str(row.get("nome", row.get("NOME", row.get("name", f"Seção {pos+1}"))))
+                geoms.append((name, geom))
+            dialog = QDialog(self)
+            dialog.setWindowTitle("Distâncias entre seções")
+            dialog.resize(650, 420)
+            layout = QVBoxLayout(dialog)
+            table = QTableWidget(0, 3)
+            table.setHorizontalHeaderLabels(["Seção 1", "Seção 2", "Distância mínima (m)"])
+            for i in range(len(geoms)):
+                for j in range(i+1, len(geoms)):
+                    a, b = geoms[i], geoms[j]
+                    row = table.rowCount()
+                    table.insertRow(row)
+                    for col, val in enumerate([a[0], b[0], f"{a[1].distance(b[1]):,.2f}"]):
+                        table.setItem(row, col, QTableWidgetItem(val))
+            layout.addWidget(table)
+            buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+            buttons.rejected.connect(dialog.reject)
+            layout.addWidget(buttons)
+            dialog.exec()
+        except Exception as exc:
+            self.error(f"Falha ao calcular distâncias entre seções: {exc}")
 
     def define_profile_base(self):
         if not self.profile:
@@ -1202,12 +1346,13 @@ class GeoSectionWindow(QMainWindow):
 
     def _update_table(self):
         active = self._active_section_key()
-        visible = [d for d in self.deposits if d.get("section", active) == active]
+        visible = [(d.get("category", "Depósito"), d["name"], d.get("lithology", ""), d["vertices"]) for d in self.deposits if d.get("section", active) == active]
+        visible += [("Litologia", l.get("name", "Litologia"), l.get("name", ""), l.get("vertices", [])) for l in self.lithologies if l.get("section", active) == active]
         self.table.setRowCount(len(visible))
-        for i, dep in enumerate(visible):
-            area = self.polygon_area(dep["vertices"]) * (self.profile.get("horizontal_to_m", 1.0) if self.profile else 1.0)
-            values = [dep.get("category", "Depósito"), dep["name"], dep.get("lithology", ""),
-                      f"{area:,.2f}", f"{area/10000:,.6f}"]
+        factor = self.profile.get("horizontal_to_m", 1.0) if self.profile else 1.0
+        for i, (kind, name, material, vertices) in enumerate(visible):
+            area = self.polygon_area(vertices) * factor * factor
+            values = [kind, name, material, f"{area:,.2f}", f"{area/10000:,.6f}"]
             for j, value in enumerate(values):
                 self.table.setItem(i, j, QTableWidgetItem(value))
 
