@@ -1,16 +1,27 @@
 # GeoSection
 
-Aplicativo desktop para geração inicial de perfis topográficos e apoio à elaboração de seções geológicas.
+Aplicativo desktop para elaboração de seções geológicas.
 
-## Funcionalidades desta versão inicial
-- Importação de curvas de nível em Shapefile.
-- Importação de linhas de seção em Shapefile.
-- Seleção de seção por atributo de identificação quando disponível.
-- Interseção das linhas de seção com curvas de nível e geração do perfil topográfico.
-- Exportação do perfil em PNG, JPG ou PDF.
-- Salvamento de um arquivo de projeto com os caminhos dos dados utilizados.
+## Recursos implementados nesta etapa
+- Importação de curvas de nível e linhas de seção em Shapefile.
+- Seleção de seção por atributo.
+- Geração de perfil a partir das interseções com curvas de nível.
+- Desenho de polígonos de depósitos diretamente no perfil.
+- Identificação do depósito, informação de litologia/material e escolha de cor.
+- Edição interativa dos vértices dos polígonos.
+- Cálculo da área planar da seção pelo método de Shoelace, em unidades quadradas do CRS, com conversão para hectares quando o CRS estiver em metros.
+- Tabela de áreas dos depósitos.
+- Salvamento e abertura de projeto GeoSection, incluindo os polígonos desenhados.
+- Exportação da composição atual em PNG, JPEG e PDF.
 
-## Requisitos para desenvolvimento
+## Limitações conhecidas / próximas etapas
+- A área calculada é a área da seção vertical (distância horizontal × elevação), não a área em planta nem o volume do depósito.
+- O perfil usa as interseções encontradas nas curvas; interpolação contínua e tratamento avançado de curvas coincidentes ainda precisam de validação.
+- O projeto guarda os caminhos dos shapefiles originais; os dados precisam continuar acessíveis nesses caminhos.
+- Ainda serão incorporados: composição de pranchas com múltiplas seções, importação e projeção de dados estruturais (rumo, direção de mergulho e mergulho aparente), contatos, falhas, dobras, unidades litológicas, legendas configuráveis, ferramentas de medição e exportações vetoriais.
+- A versão deve ser validada com diferentes CRS, geometrias e conjuntos reais antes de ser considerada pronta para uso técnico final.
+
+## Desenvolvimento
 Python 3.11 ou superior. Instale as dependências com:
 
 ```bash
@@ -18,8 +29,5 @@ pip install -r requirements.txt
 python main.py
 ```
 
-## Executável para Windows
-O GitHub Actions executa a compilação para Windows a cada envio para a branch `main`. O pacote `GeoSection-Windows.zip` fica disponível na seção **Actions > Build GeoSection for Windows > Artifacts**.
-
-## Observações
-Esta é a base funcional inicial. Ferramentas de desenho/edição de polígonos de minério, cálculo de áreas, composição de pranchas e projeção de contatos estruturais serão incorporadas nas próximas etapas. O arquivo de projeto atual registra os caminhos dos shapefiles; mantenha os dados nos mesmos locais ao reabrir o projeto.
+## Instalador Windows
+O workflow do GitHub Actions gera um instalador Inno Setup e uma versão portátil a cada push na branch `main`. Os artefatos ficam em **Actions → Build GeoSection for Windows → Artifacts**.
