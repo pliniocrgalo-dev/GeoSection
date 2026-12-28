@@ -484,12 +484,18 @@ class GeoSectionWindow(QMainWindow):
                 continue
             pts = feat["vertices"]
             if len(pts) >= 2:
-                style = {"Contato": ("#1f77b4", "-"), "Falha": ("#d62728", "--"),
+                style = {"Contato": ("#1f77b4", "-"),
+                         "Falha normal": ("#d62728", "-"),
+                         "Falha inversa": ("#8e24aa", "--"),
+                         "Falha": ("#d62728", "--"),
                          "Eixo de dobra": ("#9467bd", "-.")}.get(feat["type"], ("#333333", "-"))
                 self.ax.plot([p[0] for p in pts], [p[1] for p in pts],
-                             color=style[0], linestyle=style[1], linewidth=2.0, zorder=5)
+                             color=style[0], linestyle=style[1], linewidth=2.2, zorder=5)
                 mid = pts[len(pts)//2]
-                self.ax.annotate(feat["name"], mid, fontsize=8, color=style[0])
+                label = feat["name"]
+                if feat["type"] in ("Falha normal", "Falha inversa"):
+                    label = feat["type"].title() + " — " + label
+                self.ax.annotate(label, mid, fontsize=8, color=style[0])
         if self.current_feature:
             self.ax.plot([p[0] for p in self.current_feature],
                          [p[1] for p in self.current_feature],
