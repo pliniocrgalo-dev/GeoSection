@@ -11,13 +11,13 @@ import matplotlib.pyplot as plt
 from matplotlib.backend_bases import MouseButton
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg as FigureCanvas
 from matplotlib.patches import Polygon as MplPolygon
-from shapely.geometry import LineString, Point
+from shapely.geometry import LineString, Point, Polygon
 
 from PySide6.QtWidgets import (
     QApplication, QComboBox, QFileDialog, QLabel, QMainWindow, QMessageBox,
     QPushButton, QHBoxLayout, QVBoxLayout, QWidget, QInputDialog, QTableWidget,
     QTableWidgetItem, QDialog, QDialogButtonBox, QFormLayout, QLineEdit,
-    QColorDialog, QToolBar, QAction
+    QColorDialog
 )
 from PySide6.QtGui import QColor
 from PySide6.QtCore import Qt
@@ -45,6 +45,9 @@ class GeoSectionWindow(QMainWindow):
         self.selected_vertex = None
         self.dragging = False
         self.project_path = None
+        self.vertical_exaggeration = 1.0
+        self.measurement_mode = False
+        self.measurement_points = []
 
         root = QWidget()
         self.setCentralWidget(root)
@@ -66,10 +69,14 @@ class GeoSectionWindow(QMainWindow):
         self.btn_structures = QPushButton("Importar estruturas (CSV)")
         self.btn_feature = QPushButton("Desenhar contato/falha/dobra")
         self.btn_finish_feature = QPushButton("Concluir feição")
+        self.btn_layout = QPushButton("Prancha: todas as seções (PDF)")
+        self.btn_scale = QPushButton("Escala / exagero vertical")
+        self.btn_measure = QPushButton("Medir distância")
+        self.btn_export_geo = QPushButton("Exportar dados vetoriais")
         for w in (self.btn_contours, self.btn_sections, QLabel("Seção:"), self.section_combo,
                   self.btn_profile, self.btn_draw, self.btn_finish, self.btn_undo,
                   self.btn_edit, self.btn_delete, self.btn_project_open,
-                  self.btn_project_save, self.btn_structures, self.btn_feature, self.btn_finish_feature, self.btn_export):
+                  self.btn_project_save, self.btn_structures, self.btn_feature, self.btn_finish_feature, self.btn_scale, self.btn_measure, self.btn_layout, self.btn_export_geo, self.btn_export):
             toolbar.addWidget(w)
         layout.addLayout(toolbar)
 
@@ -98,6 +105,10 @@ class GeoSectionWindow(QMainWindow):
         self.btn_structures.clicked.connect(self.load_structures)
         self.btn_feature.clicked.connect(self.start_feature)
         self.btn_finish_feature.clicked.connect(self.finish_feature)
+        self.btn_scale.clicked.connect(self.set_scale)
+        self.btn_measure.clicked.connect(self.toggle_measurement)
+        self.btn_layout.clicked.connect(self.export_all_sections)
+        self.btn_export_geo.clicked.connect(self.export_vector_data)
         self.canvas.mpl_connect("button_press_event", self.on_mouse_press)
         self.canvas.mpl_connect("motion_notify_event", self.on_mouse_move)
         self.canvas.mpl_connect("button_release_event", self.on_mouse_release)
@@ -276,8 +287,19 @@ class GeoSectionWindow(QMainWindow):
             xs = [p[0] for p in self.current_polygon]
             ys = [p[1] for p in self.current_polygon]
             self.ax.plot(xs, ys, "r--o", linewidth=1.4, zorder=8)
+        if self.measurement_points:
+            self.ax.scatter([p[0] for p in self.measurement_points],
+                            [p[1] for p in self.measurement_points],
+                            color="#ff7f0e", marker="x", s=55, zorder=10)
+            if len(self.measurement_points) == 2:
+                p1, p2 = self.measurement_points
+                self.ax.plot([p1[0], p2[0]], [p1[1], p2[1]], color="#ff7f0e", linestyle=":")
+                self.ax.annotate(f"ΔX={abs(p2[0]-p1[0]):.2f} | ΔZ={abs(p2[1]-p1[1]):.2f}",
+                                 ((p1[0]+p2[0])/2, (p1[1]+p2[1])/2), fontsize=8)
         if self.profile:
             self.ax.legend(loc="best")
+            if self.vertical_exaggeration > 0:
+                self.ax.set_aspect(1.0 / self.vertical_exaggeration, adjustable="datalim")
         self.figure.tight_layout()
         self.canvas.draw_idle()
         self._update_table()
@@ -303,6 +325,16 @@ class GeoSectionWindow(QMainWindow):
         if self.feature_mode and event.button == MouseButton.LEFT:
             self.current_feature.append(point)
             self._redraw()
+            return
+        if self.measurement_mode and event.button == MouseButton.LEFT:
+            self.measurement_points.append(point)
+            if len(self.measurement_points) > 2:
+                self.measurement_points = [point]
+            self._redraw()
+            if len(self.measurement_points) == 2:
+                p1, p2 = self.measurement_points
+                self.status.setText(f"ΔX={abs(p2[0]-p1[0]):.2f}; ΔZ={abs(p2[1]-p1[1]):.2f}; "
+                                    f"distância no plano={math.hypot(p2[0]-p1[0], p2[1]-p1[1]):.2f}")
             return
         if self.edit_mode and event.button == MouseButton.LEFT:
             self._pick_vertex(point)
@@ -545,6 +577,133 @@ class GeoSectionWindow(QMainWindow):
                 return ys[i] + t*(ys[i+1]-ys[i])
         return ys[-1] if abs(station-xs[-1]) < 1e-6 else None
 
+    def set_scale(self):
+        value, ok = QInputDialog.getDouble(self, "Exagero vertical",
+                                           "Fator de exagero vertical (1 = escala natural):",
+                                           self.vertical_exaggeration, 0.1, 20.0, 2)
+        if ok:
+            self.vertical_exaggeration = value
+            self._redraw()
+            self.status.setText(f"Exagero vertical definido em {value:.2f}×.")
+
+    def toggle_measurement(self):
+        self.measurement_mode = not self.measurement_mode
+        self.measurement_points = []
+        self.status.setText("Clique em dois pontos do perfil para medir." if self.measurement_mode
+                            else "Ferramenta de medição desativada.")
+        self._redraw()
+
+    def _profile_for_line(self, line):
+        field = self._elevation_field()
+        if field is None:
+            raise ValueError("Campo de altitude não encontrado.")
+        samples = []
+        for _, row in self.contours.iterrows():
+            geom = row.geometry
+            if geom is None or geom.is_empty:
+                continue
+            inter = line.intersection(geom)
+            if inter.is_empty:
+                continue
+            if inter.geom_type == "Point":
+                pts = [inter]
+            elif inter.geom_type == "MultiPoint":
+                pts = list(inter.geoms)
+            elif inter.geom_type in ("LineString", "MultiLineString"):
+                geoms = [inter] if inter.geom_type == "LineString" else list(inter.geoms)
+                pts = [g.interpolate(0.5, normalized=True) for g in geoms]
+            elif inter.geom_type == "GeometryCollection":
+                pts = [g for g in inter.geoms if g.geom_type == "Point"]
+            else:
+                pts = []
+            try:
+                z = float(row[field])
+            except (TypeError, ValueError):
+                continue
+            samples.extend((line.project(p), z) for p in pts)
+        samples.sort()
+        clean = []
+        for d, z in samples:
+            if not clean or abs(d-clean[-1][0]) > 0.001:
+                clean.append((d, z))
+        if len(clean) < 2:
+            raise ValueError("A seção precisa cruzar pelo menos duas cotas para interpolar o perfil.")
+        return {"distance": [p[0] for p in clean],
+                "elevation": [p[1] for p in clean],
+                "length": float(line.length)}
+
+    def export_all_sections(self):
+        if self.sections is None or self.contours is None:
+            self.error("Carregue os shapefiles de curvas e seções.")
+            return
+        path, _ = QFileDialog.getSaveFileName(self, "Compor prancha com todas as seções",
+                                               "prancha_secoes.pdf", "PDF (*.pdf)")
+        if not path:
+            return
+        try:
+            from matplotlib.backends.backend_pdf import PdfPages
+            count = len(self.sections)
+            fig, axes = plt.subplots(count, 1, figsize=(11.7, max(8.3, 3.0*count)), squeeze=False)
+            for ax, (idx, row) in zip(axes[:, 0], self.sections.iterrows()):
+                line = row.geometry
+                if self.sections.crs != self.contours.crs:
+                    line = gpd.GeoSeries([line], crs=self.sections.crs).to_crs(self.contours.crs).iloc[0]
+                if line.geom_type == "MultiLineString":
+                    line = max(line.geoms, key=lambda g: g.length)
+                prof = self._profile_for_line(line)
+                ax.plot(prof["distance"], prof["elevation"], color="#455a64", linewidth=1.5)
+                ax.set_title(str(row.get("nome", row.get("NOME", f"Seção {idx}"))))
+                ax.set_xlabel("Distância ao longo da seção (unidade do CRS)")
+                ax.set_ylabel("Elevação (m)")
+                ax.grid(True, alpha=0.25)
+            fig.suptitle("GeoSection — Prancha de perfis topográficos", fontsize=14)
+            fig.tight_layout(rect=[0, 0, 1, 0.97])
+            with PdfPages(path) as pdf:
+                pdf.savefig(fig, bbox_inches="tight")
+            plt.close(fig)
+            self.status.setText(f"Prancha PDF exportada: {path}")
+        except Exception as exc:
+            self.error(f"Falha ao compor prancha: {exc}")
+
+    def export_vector_data(self):
+        if not self.deposits and not self.features:
+            self.error("Não há polígonos ou feições para exportar.")
+            return
+        path, _ = QFileDialog.getSaveFileName(self, "Exportar dados vetoriais",
+                                               "elementos_secao.geojson",
+                                               "GeoJSON (*.geojson);;CSV de vértices (*.csv)")
+        if not path:
+            return
+        try:
+            if path.lower().endswith(".csv"):
+                with open(path, "w", newline="", encoding="utf-8-sig") as stream:
+                    writer = csv.writer(stream)
+                    writer.writerow(["tipo", "nome", "litologia", "vertice", "distancia", "elevacao"])
+                    for dep in self.deposits:
+                        for n, (x, z) in enumerate(dep["vertices"], 1):
+                            writer.writerow(["Deposito", dep["name"], dep.get("lithology", ""), n, x, z])
+                    for feat in self.features:
+                        for n, (x, z) in enumerate(feat["vertices"], 1):
+                            writer.writerow([feat["type"], feat["name"], "", n, x, z])
+            else:
+                from shapely.geometry import mapping
+                features = []
+                for dep in self.deposits:
+                    ring = dep["vertices"] + [dep["vertices"][0]]
+                    features.append({"type": "Feature", "properties": {"tipo": "Deposito",
+                        "nome": dep["name"], "litologia": dep.get("lithology", ""),
+                        "area_secao": self.polygon_area(dep["vertices"])},
+                        "geometry": mapping(Polygon(ring))})
+                for feat in self.features:
+                    features.append({"type": "Feature", "properties": {"tipo": feat["type"],
+                        "nome": feat["name"]},
+                        "geometry": mapping(LineString(feat["vertices"]))})
+                Path(path).write_text(json.dumps({"type": "FeatureCollection",
+                    "features": features}, ensure_ascii=False, indent=2), encoding="utf-8")
+            self.status.setText(f"Dados vetoriais exportados: {path}")
+        except Exception as exc:
+            self.error(f"Falha ao exportar dados vetoriais: {exc}")
+
     def save_project(self):
         if not self.contour_path or not self.section_path:
             self.error("Carregue curvas e linhas de seção antes de salvar.")
@@ -555,7 +714,7 @@ class GeoSectionWindow(QMainWindow):
             return
         data = {"format_version": 2, "contours": self.contour_path,
                 "sections": self.section_path, "section_index": self.section_combo.currentData(),
-                "deposits": self.deposits, "structures": self.structures, "structures_path": self.structures_path, "features": self.features}
+                "deposits": self.deposits, "structures": self.structures, "structures_path": self.structures_path, "features": self.features, "vertical_exaggeration": self.vertical_exaggeration}
         try:
             Path(path).write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
             self.project_path = path
@@ -579,6 +738,7 @@ class GeoSectionWindow(QMainWindow):
             self.structures = data.get("structures", [])
             self.structures_path = data.get("structures_path")
             self.features = data.get("features", [])
+            self.vertical_exaggeration = data.get("vertical_exaggeration", 1.0)
             self.section_combo.clear()
             field = next((f for f in ("nome", "NOME", "name", "NAME", "id", "ID")
                           if f in self.sections.columns), None)
