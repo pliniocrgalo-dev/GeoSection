@@ -146,7 +146,7 @@ class GeoSectionWindow(QMainWindow):
         if not path:
             return
         try:
-            data = gpd.read_file(path)
+            data = gpd.read_file(path, engine="pyogrio")
             if data.empty or data.crs is None:
                 raise ValueError("Arquivo vazio ou sem sistema de referência (CRS).")
             if not data.geometry.geom_type.isin(["LineString", "MultiLineString"]).all():
@@ -205,7 +205,7 @@ class GeoSectionWindow(QMainWindow):
         if not path:
             return
         try:
-            data = gpd.read_file(path)
+            data = gpd.read_file(path, engine="pyogrio")
             if data.empty or data.crs is None:
                 raise ValueError("Arquivo vazio ou sem CRS.")
             self.sections, self.section_path = data, path
@@ -928,8 +928,8 @@ class GeoSectionWindow(QMainWindow):
             contours_path, sections_path = data["contours"], data["sections"]
             if not Path(contours_path).exists() or not Path(sections_path).exists():
                 raise FileNotFoundError("Não foi possível localizar um dos shapefiles salvos no projeto.")
-            self.contours = gpd.read_file(contours_path)
-            self.sections = gpd.read_file(sections_path)
+            self.contours = gpd.read_file(contours_path, engine="pyogrio")
+            self.sections = gpd.read_file(sections_path, engine="pyogrio")
             self.contour_path, self.section_path = contours_path, sections_path
             self.dem_path = data.get("dem") if data.get("dem") and Path(data.get("dem")).exists() else None
             self.deposits = data.get("deposits", [])
