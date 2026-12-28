@@ -246,10 +246,6 @@ class GeoSectionWindow(QMainWindow):
             if not self.contours.crs.is_projected:
                 raise ValueError("Use um CRS projetado (por exemplo, UTM) para gerar perfis e calcular áreas métricas.")
             line = self._selected_line()
-            field = self._elevation_field()
-            if field is None:
-                raise ValueError("Campo de altitude não encontrado. Campos: " +
-                                 ", ".join(map(str, self.contours.columns)))
             if self.dem_path:
                 step, ok = QInputDialog.getDouble(self, "Amostragem do MDE",
                     "Intervalo entre amostras (unidade do CRS):", 1.0, 0.1, 10000.0, 1)
@@ -261,6 +257,10 @@ class GeoSectionWindow(QMainWindow):
                 self.status.setText(f"Perfil amostrado no MDE: {len(self.profile['distance'])} pontos.")
                 self._refresh_controls()
                 return
+            field = self._elevation_field()
+            if field is None:
+                raise ValueError("Campo de altitude não encontrado. Campos: " +
+                                 ", ".join(map(str, self.contours.columns)))
             samples = []
             for _, row in self.contours.iterrows():
                 geom = row.geometry
