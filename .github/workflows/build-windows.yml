@@ -26,12 +26,24 @@ jobs:
       - name: Build executable
         run: |
           pyinstaller --noconfirm --clean --windowed --name GeoSection --collect-all geopandas --collect-all shapely --collect-all pyproj --collect-all matplotlib main.py
-      - name: Package installer files
+      - name: Install Inno Setup
+        run: choco install innosetup --yes --no-progress
+      - name: Build Windows installer
+        shell: pwsh
         run: |
-          Compress-Archive -Path dist/GeoSection -DestinationPath GeoSection-Windows.zip
-      - name: Upload Windows build
+          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" installer/GeoSection.iss
+      - name: Package portable version
+        run: |
+          Compress-Archive -Path dist/GeoSection -DestinationPath GeoSection-Portable-Windows.zip
+      - name: Upload Windows installer
         uses: actions/upload-artifact@v4
         with:
-          name: GeoSection-Windows
-          path: GeoSection-Windows.zip
+          name: GeoSection-Setup
+          path: dist-installer/GeoSection-Setup.exe
+          if-no-files-found: error
+      - name: Upload portable build
+        uses: actions/upload-artifact@v4
+        with:
+          name: GeoSection-Portable-Windows
+          path: GeoSection-Portable-Windows.zip
           if-no-files-found: error
