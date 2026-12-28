@@ -337,7 +337,7 @@ class GeoSectionWindow(QMainWindow):
                 continue
             x0, z0 = st["station"], st["elevation"]
             half = st.get("half_length", 5.0)
-            slope = math.tan(math.radians(st["apparent_dip"]))
+            slope = -math.tan(math.radians(st["apparent_dip"]))
             self.ax.plot([x0-half, x0+half],
                          [z0-slope*half, z0+slope*half],
                          color="#8b1a1a", linewidth=2.0, zorder=5)
