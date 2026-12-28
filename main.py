@@ -303,6 +303,9 @@ class GeoSectionWindow(QMainWindow):
         except Exception as exc:
             self.error(exc)
 
+    def _active_section_key(self):
+        return str(self.section_combo.currentData()) if self.section_combo.currentIndex() >= 0 else "default"
+
     def _redraw(self):
         self.ax.clear()
         if self.profile:
@@ -313,7 +316,10 @@ class GeoSectionWindow(QMainWindow):
             self.ax.set_xlabel("Distância ao longo da seção (unidade do CRS)")
             self.ax.set_ylabel("Elevação (m)")
             self.ax.grid(True, alpha=0.25)
+        active_section = self._active_section_key()
         for feat in self.features:
+            if feat.get("section", active_section) != active_section:
+                continue
             pts = feat["vertices"]
             if len(pts) >= 2:
                 style = {"Contato": ("#1f77b4", "-"), "Falha": ("#d62728", "--"),
@@ -327,6 +333,8 @@ class GeoSectionWindow(QMainWindow):
                          [p[1] for p in self.current_feature],
                          color="#222222", linestyle=":", marker="o", zorder=8)
         for st in self.structures:
+            if st.get("section", active_section) != active_section:
+                continue
             x0, z0 = st["station"], st["elevation"]
             half = st.get("half_length", 5.0)
             slope = math.tan(math.radians(st["apparent_dip"]))
@@ -338,6 +346,8 @@ class GeoSectionWindow(QMainWindow):
                              (x0, z0), xytext=(4, 7), textcoords="offset points",
                              fontsize=7, color="#7a1111")
         for i, dep in enumerate(self.deposits):
+            if dep.get("section", active_section) != active_section:
+                continue
             coords = dep["vertices"]
             if len(coords) >= 3:
                 patch = MplPolygon(coords, closed=True, facecolor=dep.get("color", "#d9a441"),
@@ -463,7 +473,7 @@ class GeoSectionWindow(QMainWindow):
         if not ok:
             lith = ""
         color = QColorDialog.getColor(QColor("#d9a441"), self, "Cor do depósito")
-        self.deposits.append({"name": name, "lithology": lith,
+        self.deposits.append({"name": name, "lithology": lith, "section": self._active_section_key(),
                               "color": color.name() if color.isValid() else "#d9a441",
                               "vertices": [list(p) for p in self.current_polygon]})
         self.current_polygon = []
@@ -488,11 +498,13 @@ class GeoSectionWindow(QMainWindow):
             return
         if not self.deposits:
             return
-        labels = [f'{d["name"]} — {d.get("lithology", "")}' for d in self.deposits]
+        active = self._active_section_key()
+        indices = [i for i, d in enumerate(self.deposits) if d.get("section", active) == active]
+        labels = [f'{self.deposits[i]["name"]} — {self.deposits[i].get("lithology", "")}' for i in indices]
         choice, ok = QInputDialog.getItem(self, "Editar depósito", "Selecione o depósito:", labels, 0, False)
         if not ok:
             return
-        self.selected_deposit = labels.index(choice)
+        self.selected_deposit = indices[labels.index(choice)]
         self.edit_mode = True
         self.feature_edit_mode = False
         self.draw_mode = False
@@ -502,10 +514,12 @@ class GeoSectionWindow(QMainWindow):
     def delete_deposit(self):
         if not self.deposits:
             return
-        labels = [f'{d["name"]} — {d.get("lithology","")}' for d in self.deposits]
+        active = self._active_section_key()
+        indices = [i for i, d in enumerate(self.deposits) if d.get("section", active) == active]
+        labels = [f'{self.deposits[i]["name"]} — {self.deposits[i].get("lithology","")}' for i in indices]
         choice, ok = QInputDialog.getItem(self, "Excluir depósito", "Selecione:", labels, 0, False)
         if ok:
-            self.deposits.pop(labels.index(choice))
+            self.deposits.pop(indices[labels.index(choice)])
             self.selected_deposit = len(self.deposits)-1 if self.deposits else None
             self._redraw()
             self._refresh_controls()
@@ -535,7 +549,7 @@ class GeoSectionWindow(QMainWindow):
         name, ok = QInputDialog.getText(self, "Identificação", "Nome/rótulo da feição:")
         if not ok:
             return
-        self.features.append({"type": self.current_feature_type,
+        self.features.append({"type": self.current_feature_type, "section": self._active_section_key(),
                               "name": name.strip() or self.current_feature_type,
                               "vertices": [list(p) for p in self.current_feature]})
         self.current_feature = []
@@ -575,10 +589,12 @@ class GeoSectionWindow(QMainWindow):
         if not self.features:
             self.error("Não há feições lineares para excluir.")
             return
-        labels = [f'{f["type"]}: {f["name"]}' for f in self.features]
+        active = self._active_section_key()
+        indices = [i for i, f in enumerate(self.features) if f.get("section", active) == active]
+        labels = [f'{self.features[i]["type"]}: {self.features[i]["name"]}' for i in indices]
         choice, ok = QInputDialog.getItem(self, "Excluir feição", "Selecione:", labels, 0, False)
         if ok:
-            self.features.pop(labels.index(choice))
+            self.features.pop(indices[labels.index(choice)])
             self._redraw()
 
     def on_key(self, event):
@@ -606,8 +622,10 @@ class GeoSectionWindow(QMainWindow):
                        for i in range(len(vertices)))) / 2.0
 
     def _update_table(self):
-        self.table.setRowCount(len(self.deposits))
-        for i, dep in enumerate(self.deposits):
+        active = self._active_section_key()
+        visible = [d for d in self.deposits if d.get("section", active) == active]
+        self.table.setRowCount(len(visible))
+        for i, dep in enumerate(visible):
             area = self.polygon_area(dep["vertices"]) * (self.profile.get("horizontal_to_m", 1.0) if self.profile else 1.0)
             values = [dep["name"], dep.get("lithology", ""),
                       f"{area:,.2f}", f"{area/10000:,.6f}"]
@@ -679,7 +697,7 @@ class GeoSectionWindow(QMainWindow):
                             continue
                         imported.append({"station": station, "elevation": elevation,
                                          "dip": dip, "dip_direction": dipdir,
-                                         "apparent_dip": apparent,
+                                         "apparent_dip": apparent, "section": self._active_section_key(),
                                          "source_x": x, "source_y": y})
                     except (TypeError, ValueError, KeyError):
                         skipped += 1
