@@ -500,6 +500,9 @@ class GeoSectionWindow(QMainWindow):
             return
         active = self._active_section_key()
         indices = [i for i, d in enumerate(self.deposits) if d.get("section", active) == active]
+        if not indices:
+            self.error("Não há depósitos cadastrados nesta seção.")
+            return
         labels = [f'{self.deposits[i]["name"]} — {self.deposits[i].get("lithology", "")}' for i in indices]
         choice, ok = QInputDialog.getItem(self, "Editar depósito", "Selecione o depósito:", labels, 0, False)
         if not ok:
@@ -560,7 +563,10 @@ class GeoSectionWindow(QMainWindow):
 
     def _pick_feature_vertex(self, point):
         candidates = []
+        active = self._active_section_key()
         for fi, feat in enumerate(self.features):
+            if feat.get("section", active) != active:
+                continue
             for vi, vertex in enumerate(feat["vertices"]):
                 dist = (vertex[0]-point[0])**2 + (vertex[1]-point[1])**2
                 candidates.append((dist, fi, vi))
