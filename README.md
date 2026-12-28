@@ -7,7 +7,7 @@ Aplicativo desktop para elaboração de seções geológicas.
 - Seleção de seção por atributo e geração de perfil pelas interseções com curvas de nível.
 - Desenho, identificação, coloração e edição de vértices de polígonos de depósitos.
 - Cálculo de área planar da seção pelo método de Shoelace, com exibição em unidade² e hectares.
-- Importação de medidas estruturais por CSV e projeção no perfil como mergulho aparente.
+- Importação de medidas estruturais por CSV e projeção no perfil como mergulho aparente, considerando o azimute da seção e a direção de mergulho.\n- Desenho de elementos lineares diretamente no perfil: contatos, falhas e eixos de dobra, com rótulos.
 - Salvamento e abertura de projetos com depósitos e medidas estruturais.
 - Exportação da seção em PNG, JPEG e PDF.
 
@@ -31,7 +31,7 @@ X,Y,DIP,DIP_DIRECTION
 - A área calculada é a área da seção vertical (distância horizontal × elevação), não a área em planta nem o volume do depósito. O CRS deve usar unidade métrica para os rótulos m²/ha serem válidos.
 - O perfil ainda usa interseções pontuais com as curvas; interpolação contínua do terreno e tratamento avançado de geometrias coincidentes precisam de desenvolvimento e validação.
 - A importação estrutural assume que X/Y do CSV estão no CRS das curvas de nível e que DIP_DIRECTION é azimute da direção de mergulho.
-- Ainda serão incorporados: contatos, falhas, dobras e unidades litológicas como objetos editáveis; composição de pranchas com várias seções; legendas e escalas configuráveis; ferramentas adicionais de medição e exportações vetoriais.
+- Ainda serão incorporados: edição de vértices das feições lineares, unidades litológicas como objetos editáveis e composição de pranchas com várias seções; legendas e escalas configuráveis; ferramentas adicionais de medição e exportações vetoriais.
 - O código e o instalador precisam passar por testes com diferentes CRS e dados reais antes de serem considerados prontos para uso técnico final.
 
 ## Desenvolvimento
