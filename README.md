@@ -7,9 +7,9 @@ Aplicativo desktop para elaboração de seções geológicas.
 - Seleção de seção por atributo e geração de perfil pelas interseções com curvas de nível.
 - Desenho, identificação, coloração e edição de vértices de polígonos de depósitos.
 - Cálculo de área planar da seção pelo método de Shoelace, com exibição em unidade² e hectares.
-- Importação de medidas estruturais por CSV e projeção no perfil como mergulho aparente, considerando o azimute da seção e a direção de mergulho.\n- Desenho de elementos lineares diretamente no perfil: contatos, falhas e eixos de dobra, com rótulos.
+- Importação de medidas estruturais por CSV e projeção no perfil como mergulho aparente, considerando o azimute da seção e a direção de mergulho.\n- Desenho e edição de elementos lineares diretamente no perfil: contatos, falhas e eixos de dobra, com rótulos; exclusão individual de feições.
 - Salvamento e abertura de projetos com depósitos e medidas estruturais.
-- Exportação da seção em PNG, JPEG e PDF.
+- Exportação da seção em PNG, JPEG e PDF; exportação de vértices e elementos da seção em JSON/CSV.\n- Composição inicial de prancha PDF com os perfis topográficos de todas as seções do shapefile.\n- Controle de exagero vertical e ferramenta de medição de distância horizontal, diferença de cota e distância no plano da seção.\n- Verificação de CRS projetado e conversão de unidade horizontal para metros no cálculo da área da seção.
 
 ## Formato do CSV estrutural
 O arquivo deve conter cabeçalho e colunas equivalentes a:
@@ -29,9 +29,9 @@ X,Y,DIP,DIP_DIRECTION
 
 ## Limitações e próximas etapas
 - A área calculada é a área da seção vertical (distância horizontal × elevação), não a área em planta nem o volume do depósito. O CRS deve usar unidade métrica para os rótulos m²/ha serem válidos.
-- O perfil ainda usa interseções pontuais com as curvas; interpolação contínua do terreno e tratamento avançado de geometrias coincidentes precisam de desenvolvimento e validação.
+- O perfil ainda é uma interpolação linear entre cotas cruzadas pela seção; não equivale a uma amostragem contínua de um MDE. O tratamento de geometrias coincidentes e a interpolação por raster/MDE precisam de desenvolvimento e validação.
 - A importação estrutural assume que X/Y do CSV estão no CRS das curvas de nível e que DIP_DIRECTION é azimute da direção de mergulho.
-- Ainda serão incorporados: edição de vértices das feições lineares, unidades litológicas como objetos editáveis e composição de pranchas com várias seções; legendas e escalas configuráveis; ferramentas adicionais de medição e exportações vetoriais.
+- Ainda serão incorporados: composição cartográfica completa das pranchas (com geologia, legenda, quadro de áreas, escala gráfica e layout configurável); edição e classificação avançada de unidades litológicas; exportação CAD/GIS georreferenciada; interpolação de superfície mais robusta; e ferramentas de edição com seleção de todos os objetos.
 - O código e o instalador precisam passar por testes com diferentes CRS e dados reais antes de serem considerados prontos para uso técnico final.
 
 ## Desenvolvimento
