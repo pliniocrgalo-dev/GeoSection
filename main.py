@@ -395,8 +395,8 @@ class GeoSectionWindow(QMainWindow):
         return None
 
     def load_structures(self):
-        if self.contours is None or self.sections is None:
-            self.error("Carregue as curvas e a linha de seção antes de importar estruturas.")
+        if self.contours is None or self.sections is None or self.profile is None:
+            self.error("Carregue os dados e gere o perfil da seção antes de importar estruturas.")
             return
         path, _ = QFileDialog.getOpenFileName(self, "Importar medidas estruturais", "",
                                                "CSV (*.csv *.txt);;Todos os arquivos (*)")
