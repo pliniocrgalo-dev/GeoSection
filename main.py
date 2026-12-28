@@ -1201,6 +1201,12 @@ class GeoSectionWindow(QMainWindow):
                         cx = sum(p[0] for p in dep["vertices"]) / len(dep["vertices"])
                         cy = sum(p[1] for p in dep["vertices"]) / len(dep["vertices"])
                         ax.text(cx, cy, dep.get("name", "Depósito"), ha="center", fontsize=7)
+                        if self.layout_config.get("show_area", True):
+                            factor = prof.get("horizontal_to_m", 1.0)
+                            area_m2 = self.polygon_area(dep["vertices"]) * factor
+                            ax.text(cx, cy - max(max(prof["elevation"])-min(prof["elevation"]), 1)*0.035,
+                                    f"Área: {area_m2:,.1f} m² | {area_m2/10000:.4f} ha",
+                                    ha="center", va="top", fontsize=6)
                 for lith in self.lithologies:
                     if lith.get("section", section_key) == section_key and len(lith.get("vertices", [])) >= 3:
                         ax.add_patch(MplPolygon(lith["vertices"], closed=True,
@@ -1220,10 +1226,11 @@ class GeoSectionWindow(QMainWindow):
                         ax.plot([p[0] for p in dip["vertices"]], [p[1] for p in dip["vertices"]],
                                 color="#8b1a1a", linestyle="-.", linewidth=1.4, marker=">", markevery=[-1])
                 ax.set_title(str(row.get("nome", row.get("NOME", f"Seção {idx}"))))
-                ax.set_xlabel("Distância ao longo da seção (unidade do CRS)")
-                ax.set_ylabel("Elevação (m)")
-                ax.grid(True, alpha=0.25)
-            fig.suptitle("GeoSection — Prancha de perfis topográficos", fontsize=14)
+                ax.set_xlabel(self.layout_config.get("xlabel", "Distância ao longo da seção (m)"))
+                ax.set_ylabel(self.layout_config.get("ylabel", "Elevação (m)"))
+                if self.layout_config.get("show_grid", True):
+                    ax.grid(True, alpha=0.25)
+            fig.suptitle(self.layout_config.get("title") or "GeoSection — Prancha de perfis topográficos", fontsize=14)
             fig.tight_layout(rect=[0, 0, 1, 0.97])
             with PdfPages(path) as pdf:
                 pdf.savefig(fig, bbox_inches="tight")
