@@ -1665,7 +1665,9 @@ class GeoSectionWindow(QMainWindow):
             # Copia o conjunto completo do shapefile (SHP, SHX, DBF, PRJ, CPG etc.).
             for member in source.parent.glob(source.stem + ".*"):
                 if member.is_file():
-                    shutil.copy2(member, asset_dir / member.name)
+                    target_member = asset_dir / member.name
+                    if member.resolve() != target_member.resolve():
+                        shutil.copy2(member, target_member)
             copied = asset_dir / source.name
             if not copied.exists():
                 raise FileNotFoundError(f"Não foi possível copiar o shapefile: {source}")
