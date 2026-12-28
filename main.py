@@ -477,7 +477,7 @@ class GeoSectionWindow(QMainWindow):
                          [z0-slope*half, z0+slope*half],
                          color="#8b1a1a", linewidth=2.0, zorder=5)
             self.ax.scatter([x0], [z0], marker="o", s=22, color="#8b1a1a", zorder=6)
-            self.ax.annotate(f'{st["dip"]:.0f}/{st["dip_direction"]:.0f}°',
+            self.ax.annotate(st.get("name", f'{st["dip"]:.0f}/{st["dip_direction"]:.0f}°'),
                              (x0, z0), xytext=(4, 7), textcoords="offset points",
                              fontsize=7, color="#7a1111")
         for i, dep in enumerate(self.deposits):
