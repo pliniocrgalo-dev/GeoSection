@@ -12,6 +12,7 @@ from matplotlib.backend_bases import MouseButton
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg as FigureCanvas
 from matplotlib.patches import Polygon as MplPolygon
 from shapely.geometry import LineString, Point, Polygon
+from shapely.ops import polygonize, unary_union
 
 from PySide6.QtWidgets import (
     QApplication, QComboBox, QFileDialog, QLabel, QMainWindow, QMessageBox,
@@ -38,6 +39,8 @@ class GeoSectionWindow(QMainWindow):
         self.structures = []
         self.structures_path = None
         self.features = []
+        self.lithologies = []
+        self.profile_base = None
         self.feature_mode = False
         self.current_feature = []
         self.current_feature_type = "Contato"
@@ -85,6 +88,9 @@ class GeoSectionWindow(QMainWindow):
         self.btn_export_geo = QPushButton("Exportar dados vetoriais")
         self.btn_edit_features = QPushButton("Editar feições lineares")
         self.btn_delete_feature = QPushButton("Excluir feição linear")
+        self.btn_lithology = QPushButton("Delimitar litologias")
+        self.btn_base = QPushButton("Definir base do perfil")
+        self.btn_dip = QPushButton("Traçar mergulho por ângulo")
 
         toolbar_items = [
             self.btn_contours, self.btn_dem, self.btn_sections,
@@ -94,7 +100,7 @@ class GeoSectionWindow(QMainWindow):
             self.btn_structures, self.btn_feature, self.btn_finish_feature,
             self.btn_scale, self.btn_measure, self.btn_layout,
             self.btn_export_geo, self.btn_edit_features,
-            self.btn_delete_feature, self.btn_export
+            self.btn_delete_feature, self.btn_export, self.btn_base, self.btn_lithology, self.btn_dip
         ]
         for index, widget in enumerate(toolbar_items):
             row, column = divmod(index, 6)
@@ -142,6 +148,9 @@ class GeoSectionWindow(QMainWindow):
         self.btn_export_geo.clicked.connect(self.export_vector_data)
         self.btn_edit_features.clicked.connect(self.toggle_feature_edit)
         self.btn_delete_feature.clicked.connect(self.delete_feature)
+        self.btn_base.clicked.connect(self.define_profile_base)
+        self.btn_lithology.clicked.connect(self.build_lithologies)
+        self.btn_dip.clicked.connect(self.draw_dip_line)
         self.canvas.mpl_connect("button_press_event", self.on_mouse_press)
         self.canvas.mpl_connect("motion_notify_event", self.on_mouse_move)
         self.canvas.mpl_connect("button_release_event", self.on_mouse_release)
@@ -340,6 +349,18 @@ class GeoSectionWindow(QMainWindow):
             self.ax.set_ylabel("Elevação (m)")
             self.ax.grid(True, alpha=0.25)
         active_section = self._active_section_key()
+        for lith in self.lithologies:
+            if lith.get("section", active_section) != active_section:
+                continue
+            ring = lith.get("vertices", [])
+            if len(ring) >= 3:
+                self.ax.add_patch(MplPolygon(ring, closed=True,
+                    facecolor=lith.get("color", "#d9e6c3"), edgecolor="#444444",
+                    alpha=0.48, linewidth=0.9, zorder=1))
+                cx = sum(p[0] for p in ring) / len(ring)
+                cy = sum(p[1] for p in ring) / len(ring)
+                self.ax.text(cx, cy, lith.get("name", "Litologia"),
+                             ha="center", va="center", fontsize=8, zorder=7)
         for feat in self.features:
             if feat.get("section", active_section) != active_section:
                 continue
@@ -439,6 +460,21 @@ class GeoSectionWindow(QMainWindow):
         if self.draw_mode and event.button == MouseButton.LEFT:
             self.current_polygon.append(point)
             self._redraw()
+            return
+        if getattr(self, "dip_draw_mode", False) and event.button == MouseButton.LEFT:
+            angle, direction, length = self.dip_draw_config
+            dx = length if direction == "Para a direita" else -length
+            dz = -math.tan(math.radians(angle)) * length
+            label, ok = QInputDialog.getText(self, "Identificação da camada",
+                                              "Nome/identificação da camada:")
+            if ok:
+                self.features.append({"type": "Contato", "section": self._active_section_key(),
+                    "name": label.strip() or f"Mergulho {angle:.1f}°",
+                    "vertices": [[point[0], point[1]], [point[0]+dx, point[1]+dz]],
+                    "dip_angle": angle})
+            self.dip_draw_mode = False
+            self._redraw()
+            self._refresh_controls()
             return
         if self.feature_mode and event.button == MouseButton.LEFT:
             self.current_feature.append(point)
@@ -604,6 +640,87 @@ class GeoSectionWindow(QMainWindow):
         self.status.setText(f"Feição {self.current_feature_type} adicionada.")
         self._refresh_controls()
 
+    def define_profile_base(self):
+        if not self.profile:
+            self.error("Gere o perfil topográfico antes de definir a base.")
+            return
+        default_z = min(self.profile["elevation"]) - 20
+        value, ok = QInputDialog.getDouble(self, "Base do perfil",
+            "Elevação da base geológica (m):", default_z, -10000, 100000, 2)
+        if ok:
+            self.profile_base = float(value)
+            self.status.setText(f"Base do perfil definida em {value:.2f} m.")
+            self._redraw()
+
+    def build_lithologies(self):
+        if not self.profile:
+            self.error("Gere o perfil topográfico antes de delimitar litologias.")
+            return
+        if self.profile_base is None:
+            self.error("Defina primeiro a base do perfil.")
+            return
+        active = self._active_section_key()
+        contacts = [f for f in self.features
+                    if f.get("section", active) == active and f.get("type") == "Contato"]
+        if not contacts:
+            self.error("Desenhe pelo menos um contato geológico antes de delimitar litologias.")
+            return
+        top = LineString(list(zip(self.profile["distance"], self.profile["elevation"])))
+        x0, x1 = min(self.profile["distance"]), max(self.profile["distance"])
+        base = LineString([(x0, self.profile_base), (x1, self.profile_base)])
+        boundaries = [top, base]
+        for feat in contacts:
+            pts = feat.get("vertices", [])
+            if len(pts) >= 2:
+                boundaries.append(LineString(pts))
+        try:
+            regions = list(polygonize(unary_union(boundaries)))
+            regions = [p for p in regions if p.area > 0.01
+                       and p.representative_point().y >= self.profile_base - 1e-6]
+            if not regions:
+                raise ValueError("Não foi possível fechar polígonos. Os contatos precisam conectar a superfície, outros contatos ou a base.")
+            created = []
+            for idx, poly in enumerate(regions, 1):
+                name, ok = QInputDialog.getText(self, "Identificar litologia",
+                    f"Nome da litologia da região {idx}:")
+                if not ok:
+                    break
+                if not name.strip():
+                    name = f"Litologia {idx}"
+                color = QColorDialog.getColor(QColor("#d9e6c3"), self,
+                                              f"Cor de {name}")
+                if not color.isValid():
+                    color = QColor("#d9e6c3")
+                created.append({"section": active, "name": name.strip(),
+                    "color": color.name(),
+                    "vertices": [[float(x), float(y)] for x, y in list(poly.exterior.coords)[:-1]]})
+            if created:
+                self.lithologies = [l for l in self.lithologies if l.get("section", active) != active] + created
+                self._redraw()
+                self.status.setText(f"{len(created)} regiões litológicas delimitadas.")
+        except Exception as exc:
+            self.error(f"Falha ao delimitar litologias: {exc}")
+
+    def draw_dip_line(self):
+        if not self.profile:
+            self.error("Gere o perfil antes de traçar linhas de mergulho.")
+            return
+        angle, ok = QInputDialog.getDouble(self, "Mergulho da camada",
+            "Ângulo de mergulho aparente (graus):", 30.0, 0.0, 89.9, 1)
+        if not ok:
+            return
+        direction, ok = QInputDialog.getItem(self, "Sentido do mergulho",
+            "Sentido no perfil:", ["Para a direita", "Para a esquerda"], 0, False)
+        if not ok:
+            return
+        length, ok = QInputDialog.getDouble(self, "Extensão da linha",
+            "Comprimento horizontal da linha (unidade do CRS):", 30.0, 0.1, 100000, 1)
+        if not ok:
+            return
+        self.dip_draw_config = (angle, direction, length)
+        self.dip_draw_mode = True
+        self.status.setText("Clique no ponto de origem da camada para traçar o mergulho.")
+        
     def _pick_feature_vertex(self, point):
         candidates = []
         active = self._active_section_key()
@@ -934,7 +1051,7 @@ class GeoSectionWindow(QMainWindow):
             return
         data = {"format_version": 2, "contours": self.contour_path, "dem": self.dem_path,
                 "sections": self.section_path, "section_index": self.section_combo.currentData(),
-                "deposits": self.deposits, "structures": self.structures, "structures_path": self.structures_path, "features": self.features, "vertical_exaggeration": self.vertical_exaggeration}
+                "deposits": self.deposits, "structures": self.structures, "structures_path": self.structures_path, "features": self.features, "lithologies": self.lithologies, "profile_base": self.profile_base, "vertical_exaggeration": self.vertical_exaggeration}
         try:
             Path(path).write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
             self.project_path = path
@@ -959,6 +1076,8 @@ class GeoSectionWindow(QMainWindow):
             self.structures = data.get("structures", [])
             self.structures_path = data.get("structures_path")
             self.features = data.get("features", [])
+            self.lithologies = data.get("lithologies", [])
+            self.profile_base = data.get("profile_base")
             self.vertical_exaggeration = data.get("vertical_exaggeration", 1.0)
             self.section_combo.clear()
             field = next((f for f in ("nome", "NOME", "name", "NAME", "id", "ID")
