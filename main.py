@@ -44,6 +44,7 @@ class GeoSectionWindow(QMainWindow):
         self.structures_path = None
         self.features = []
         self.lithologies = []
+        self.dip_lines = []  # Evita AttributeError ao salvar antes de desenhar mergulhos.
         self.profile_base = None
         self.feature_mode = False
         self.current_feature = []
@@ -57,6 +58,8 @@ class GeoSectionWindow(QMainWindow):
         self.draw_mode = False
         self.selected_vertex = None
         self.dragging = False
+        self.pan_start = None
+        self.pan_limits = None
         self.project_path = None
         self.vertical_exaggeration = 1.0
         self.measurement_mode = False
@@ -142,7 +145,7 @@ class GeoSectionWindow(QMainWindow):
         layout.addWidget(toolbar_widget)
 
 
-        self.status = QLabel("Carregue curvas de nível e linhas de seção para começar.")
+        self.status = QLabel("Carregue curvas e seções. Roda = zoom; botão do meio pressionado = deslocar.")
         layout.addWidget(self.status)
         self.figure, self.ax = plt.subplots(figsize=(12, 7))
         self.canvas = FigureCanvas(self.figure)
@@ -193,6 +196,7 @@ class GeoSectionWindow(QMainWindow):
         self.canvas.mpl_connect("motion_notify_event", self.on_mouse_move)
         self.canvas.mpl_connect("button_release_event", self.on_mouse_release)
         self.canvas.mpl_connect("key_press_event", self.on_key)
+        self.canvas.mpl_connect("scroll_event", self.on_scroll)
 
         self.edit_mode = False
         self.selected_deposit = None
@@ -441,6 +445,8 @@ class GeoSectionWindow(QMainWindow):
             self.ax.set_title(self.layout_config.get("title") or self.profile.get("section_name", "Seção geológica"))
             self.ax.set_xlabel(self.layout_config.get("xlabel", "Distância ao longo da seção (m)"))
             self.ax.set_ylabel(self.layout_config.get("ylabel", "Elevação (m)"))
+            if self.profile_base is not None:
+                self.ax.axhline(float(self.profile_base), color="#6d4c41", linestyle="--", linewidth=1.6, label=f"Base geológica ({self.profile_base:.2f} m)", zorder=3)
             if self.layout_config.get("show_grid", True):
                 self.ax.grid(True, alpha=0.25)
         active_section = self._active_section_key()
@@ -705,7 +711,13 @@ class GeoSectionWindow(QMainWindow):
             self.error(f"Falha ao importar furos: {exc}")
 
     def on_mouse_press(self, event):
-        if event.inaxes != self.ax or event.xdata is None or event.ydata is None:
+        if event.inaxes != self.ax:
+            return
+        if event.button == MouseButton.MIDDLE:
+            self.pan_start = (event.x, event.y)
+            self.pan_limits = (self.ax.get_xlim(), self.ax.get_ylim())
+            return
+        if event.xdata is None or event.ydata is None:
             return
         point = (float(event.xdata), float(event.ydata))
         if self.borehole_draw_mode and event.button == MouseButton.LEFT:
@@ -775,6 +787,16 @@ class GeoSectionWindow(QMainWindow):
         if self.edit_mode and event.button == MouseButton.LEFT:
             self._pick_vertex(point)
 
+    def on_scroll(self, event):
+        if event.inaxes != self.ax or event.xdata is None or event.ydata is None:
+            return
+        factor = 0.8 if event.button == "up" else 1.25
+        xlim, ylim = self.ax.get_xlim(), self.ax.get_ylim()
+        x, y = float(event.xdata), float(event.ydata)
+        self.ax.set_xlim(x - (x-xlim[0])*factor, x + (xlim[1]-x)*factor)
+        self.ax.set_ylim(y - (y-ylim[0])*factor, y + (ylim[1]-y)*factor)
+        self.canvas.draw_idle()
+
     def _pick_vertex(self, point):
         if not self.deposits:
             return
@@ -794,6 +816,16 @@ class GeoSectionWindow(QMainWindow):
             self.dragging = True
 
     def on_mouse_move(self, event):
+        if self.pan_start is not None and self.pan_limits is not None:
+            dx, dy = event.x - self.pan_start[0], event.y - self.pan_start[1]
+            bbox = self.ax.get_window_extent()
+            xlim, ylim = self.pan_limits
+            sx = (xlim[1] - xlim[0]) / max(bbox.width, 1)
+            sy = (ylim[1] - ylim[0]) / max(bbox.height, 1)
+            self.ax.set_xlim(xlim[0] - dx*sx, xlim[1] - dx*sx)
+            self.ax.set_ylim(ylim[0] + dy*sy, ylim[1] + dy*sy)
+            self.canvas.draw_idle()
+            return
         if not self.dragging or event.inaxes != self.ax or event.xdata is None or event.ydata is None:
             return
         if self.lithology_edit_mode:
@@ -816,6 +848,9 @@ class GeoSectionWindow(QMainWindow):
         self._redraw()
 
     def on_mouse_release(self, event):
+        if event.button == MouseButton.MIDDLE:
+            self.pan_start = None
+            self.pan_limits = None
         if self.dragging:
             self.dragging = False
             self.selected_vertex = None
@@ -1067,7 +1102,10 @@ class GeoSectionWindow(QMainWindow):
         top = LineString(list(zip(self.profile["distance"], self.profile["elevation"])))
         x0, x1 = min(self.profile["distance"]), max(self.profile["distance"])
         base = LineString([(x0, self.profile_base), (x1, self.profile_base)])
-        boundaries = [top, base]
+        top_coords = list(zip(self.profile["distance"], self.profile["elevation"]))
+        left_wall = LineString([(x0, self.profile_base), top_coords[0]])
+        right_wall = LineString([top_coords[-1], (x1, self.profile_base)])
+        boundaries = [top, base, left_wall, right_wall]
         for feat in contacts:
             pts = feat.get("vertices", [])
             if len(pts) >= 2:
@@ -1725,7 +1763,7 @@ class GeoSectionWindow(QMainWindow):
                 "profile": self.profile,
                 "deposits": self.deposits, "structures": self.structures,
                 "features": self.features, "lithologies": self.lithologies,
-                "dip_lines": self.dip_lines, "boreholes": self.boreholes,
+                "dip_lines": getattr(self, "dip_lines", []), "boreholes": self.boreholes,
                 "layout_config": self.layout_config, "profile_base": self.profile_base,
                 "vertical_exaggeration": self.vertical_exaggeration,
                 "snap_enabled": self.snap_enabled,
