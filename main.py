@@ -21,7 +21,7 @@ from PySide6.QtWidgets import (
     QTableWidgetItem, QDialog, QDialogButtonBox, QFormLayout, QLineEdit,
     QColorDialog, QCheckBox, QTabWidget, QGroupBox
 )
-from PySide6.QtGui import QColor
+from PySide6.QtGui import QColor, QIcon, QPixmap, QPainter, QPen, QBrush
 from PySide6.QtCore import Qt
 
 
@@ -29,6 +29,7 @@ class GeoSectionWindow(QMainWindow):
     def __init__(self):
         super().__init__()
         self.setWindowTitle("GeoSection — Seções Geológicas")
+        self._set_geosection_icon()
         self.resize(1400, 900)
         self.contours = None
         self.sections = None
@@ -202,6 +203,21 @@ class GeoSectionWindow(QMainWindow):
         self.selected_deposit = None
         self._refresh_controls()
 
+    def _set_geosection_icon(self):
+        pixmap = QPixmap(64, 64)
+        pixmap.fill(Qt.GlobalColor.transparent)
+        painter = QPainter(pixmap)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setBrush(QBrush(QColor('#263746')))
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.drawRoundedRect(2, 2, 60, 60, 11, 11)
+        painter.setPen(QPen(QColor('#ffffff'), 2.2))
+        painter.drawLine(9, 52, 55, 52)
+        painter.setPen(QPen(QColor('#69c5a1'), 3.5))
+        pts = [(9, 43), (18, 35), (25, 39), (34, 20), (42, 28), (55, 12)]
+        for p, q in zip(pts, pts[1:]): painter.drawLine(p[0], p[1], q[0], q[1])
+        painter.end()
+        self.setWindowIcon(QIcon(pixmap))
     def error(self, msg):
         QMessageBox.critical(self, "GeoSection", str(msg))
 
