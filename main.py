@@ -712,6 +712,7 @@ class GeoSectionWindow(QMainWindow):
             self._redraw()
             return
         if getattr(self, "dip_draw_mode", False) and event.button == MouseButton.LEFT:
+            point = self._snap_point(point)
             angle, direction, length = self.dip_draw_config
             dx = length if direction == "Para a direita" else -length
             dz = -math.tan(math.radians(angle)) * length
@@ -986,7 +987,7 @@ class GeoSectionWindow(QMainWindow):
 
     def _polygon_area_m2(self, vertices):
         factor = (self.profile or {}).get("horizontal_to_m", 1.0)
-        return self.polygon_area(vertices) * factor * factor
+        return self.polygon_area(vertices) * factor
 
     def show_section_distances(self):
         if self.sections is None or self.contours is None:
@@ -1013,7 +1014,7 @@ class GeoSectionWindow(QMainWindow):
                     a, b = geoms[i], geoms[j]
                     row = table.rowCount()
                     table.insertRow(row)
-                    for col, val in enumerate([a[0], b[0], f"{a[1].distance(b[1]):,.2f}"]):
+                    for col, val in enumerate([a[0], b[0], f"{a[1].distance(b[1]) * float(self.contours.crs.axis_info[0].unit_conversion_factor):,.2f}"]):
                         table.setItem(row, col, QTableWidgetItem(val))
             layout.addWidget(table)
             buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
@@ -1351,7 +1352,7 @@ class GeoSectionWindow(QMainWindow):
         self.table.setRowCount(len(visible))
         factor = self.profile.get("horizontal_to_m", 1.0) if self.profile else 1.0
         for i, (kind, name, material, vertices) in enumerate(visible):
-            area = self.polygon_area(vertices) * factor * factor
+            area = self.polygon_area(vertices) * factor
             values = [kind, name, material, f"{area:,.2f}", f"{area/10000:,.6f}"]
             for j, value in enumerate(values):
                 self.table.setItem(i, j, QTableWidgetItem(value))
