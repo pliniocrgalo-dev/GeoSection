@@ -19,7 +19,7 @@ from PySide6.QtWidgets import (
     QApplication, QComboBox, QFileDialog, QLabel, QMainWindow, QMessageBox,
     QPushButton, QHBoxLayout, QVBoxLayout, QGridLayout, QWidget, QInputDialog, QTableWidget,
     QTableWidgetItem, QDialog, QDialogButtonBox, QFormLayout, QLineEdit,
-    QColorDialog, QCheckBox
+    QColorDialog, QCheckBox, QTabWidget, QGroupBox
 )
 from PySide6.QtGui import QColor
 from PySide6.QtCore import Qt
@@ -76,76 +76,73 @@ class GeoSectionWindow(QMainWindow):
         root = QWidget()
         self.setCentralWidget(root)
         layout = QVBoxLayout(root)
-        toolbar_widget = QWidget()
-        toolbar = QGridLayout(toolbar_widget)
-        toolbar.setContentsMargins(4, 4, 4, 4)
-        toolbar.setHorizontalSpacing(6)
-        toolbar.setVerticalSpacing(6)
-
-        self.btn_contours = QPushButton("Abrir curvas (SHP)")
-        self.btn_dem = QPushButton("Abrir MDE (GeoTIFF)")
-        self.btn_sections = QPushButton("Abrir seções (SHP)")
+        self.tabs = QTabWidget()
+        layout.addWidget(self.tabs)
+        def make_tab(title, buttons, include_section=False):
+            page = QWidget()
+            page_layout = QVBoxLayout(page)
+            grid = QGridLayout()
+            items = ([QLabel('Seção ativa:'), self.section_combo] if include_section else []) + list(buttons)
+            for idx, widget in enumerate(items):
+                row, col = divmod(idx, 4)
+                grid.addWidget(widget, row, col)
+                if isinstance(widget, QPushButton):
+                    widget.setMinimumHeight(36)
+                    widget.setMinimumWidth(175)
+                    widget.setToolTip(widget.text())
+            for col in range(4): grid.setColumnStretch(col, 1)
+            page_layout.addLayout(grid)
+            page_layout.addStretch(1)
+            self.tabs.addTab(page, title)
+        self.btn_contours = QPushButton('Abrir curvas')
+        self.btn_dem = QPushButton('Abrir MDE')
+        self.btn_sections = QPushButton('Abrir seções')
         self.section_combo = QComboBox()
         self.section_combo.setMinimumWidth(150)
-        self.btn_profile = QPushButton("Gerar perfil")
-        self.btn_draw = QPushButton("Desenhar depósito")
-        self.btn_finish = QPushButton("Concluir polígono")
-        self.btn_undo = QPushButton("Desfazer ponto")
-        self.btn_edit = QPushButton("Editar vértices")
-        self.btn_delete = QPushButton("Excluir depósito")
-        self.btn_project_open = QPushButton("Abrir projeto")
-        self.btn_project_save = QPushButton("Salvar projeto")
-        self.btn_export = QPushButton("Exportar seção")
-        self.btn_structures = QPushButton("Importar estruturas (CSV)")
-        self.btn_feature = QPushButton("Desenhar contato / falha / dobra")
-        self.btn_finish_feature = QPushButton("Concluir feição")
-        self.btn_layout = QPushButton("Prancha: todas as seções (PDF)")
-        self.btn_scale = QPushButton("Escala / exagero vertical")
-        self.btn_measure = QPushButton("Medir distância")
-        self.btn_export_geo = QPushButton("Exportar dados vetoriais")
-        self.btn_edit_features = QPushButton("Editar feições lineares")
-        self.btn_delete_feature = QPushButton("Excluir feição linear")
-        self.btn_lithology = QPushButton("Delimitar litologias")
-        self.btn_base = QPushButton("Definir base do perfil")
-        self.btn_dip = QPushButton("Traçar mergulho por ângulo")
-        self.btn_borehole = QPushButton("Adicionar furo no perfil")
-        self.btn_borehole_csv = QPushButton("Importar furos (CSV)")
-        self.btn_layout_edit = QPushButton("Editar layout / rótulos")
-        self.btn_edit_boreholes = QPushButton("Editar / excluir furos")
-        self.btn_edit_lithologies = QPushButton("Editar litologias")
-        self.btn_lithology_vertices = QPushButton("Editar limites das litologias")
-        self.btn_draw_lithology = QPushButton("Desenhar litologia manual")
-        self.btn_finish_lithology = QPushButton("Concluir litologia")
-        self.btn_snap = QPushButton("Imã: ativado")
+        self.btn_profile = QPushButton('Gerar perfil')
+        self.btn_draw = QPushButton('Desenhar depósito')
+        self.btn_finish = QPushButton('Concluir polígono')
+        self.btn_undo = QPushButton('Desfazer ponto')
+        self.btn_edit = QPushButton('Editar depósitos')
+        self.btn_delete = QPushButton('Excluir depósito')
+        self.btn_project_open = QPushButton('Abrir projeto')
+        self.btn_project_save = QPushButton('Salvar projeto')
+        self.btn_export = QPushButton('Exportar seção')
+        self.btn_structures = QPushButton('Importar estruturas (CSV)')
+        self.btn_feature = QPushButton('Desenhar contato / falha / dobra')
+        self.btn_finish_feature = QPushButton('Concluir feição')
+        self.btn_layout = QPushButton('Exportar prancha: todas em PDF')
+        self.btn_scale = QPushButton('Escala / exagero vertical')
+        self.btn_measure = QPushButton('Medir distância')
+        self.btn_export_geo = QPushButton('Exportar dados vetoriais')
+        self.btn_edit_features = QPushButton('Editar feição linear')
+        self.btn_delete_feature = QPushButton('Excluir feição linear')
+        self.btn_lithology = QPushButton('Delimitar litologias')
+        self.btn_base = QPushButton('Definir base do perfil')
+        self.btn_dip = QPushButton('Traçar mergulho por ângulo')
+        self.btn_borehole = QPushButton('Adicionar furo no perfil')
+        self.btn_borehole_csv = QPushButton('Importar furos (CSV)')
+        self.btn_layout_edit = QPushButton('Editar layout / rótulos')
+        self.btn_edit_boreholes = QPushButton('Editar / excluir furos')
+        self.btn_edit_lithologies = QPushButton('Editar litologias')
+        self.btn_lithology_vertices = QPushButton('Editar limites das litologias')
+        self.btn_draw_lithology = QPushButton('Desenhar litologia manual')
+        self.btn_finish_lithology = QPushButton('Concluir litologia')
+        self.btn_snap = QPushButton('🧲 Imã: ativado')
         self.btn_snap.setCheckable(True)
         self.btn_snap.setChecked(True)
-        self.btn_section_distances = QPushButton("Distância entre seções")
-
-        toolbar_items = [
-            self.btn_contours, self.btn_dem, self.btn_sections,
-            QLabel("Seção:"), self.section_combo, self.btn_profile,
-            self.btn_draw, self.btn_finish, self.btn_undo, self.btn_edit,
-            self.btn_delete, self.btn_project_open, self.btn_project_save,
-            self.btn_structures, self.btn_feature, self.btn_finish_feature,
-            self.btn_scale, self.btn_measure, self.btn_layout,
-            self.btn_export_geo, self.btn_edit_features,
-            self.btn_delete_feature, self.btn_export, self.btn_base, self.btn_lithology, self.btn_dip, self.btn_borehole, self.btn_borehole_csv, self.btn_layout_edit, self.btn_edit_boreholes,
-            self.btn_edit_lithologies, self.btn_lithology_vertices,
-            self.btn_draw_lithology, self.btn_finish_lithology, self.btn_snap, self.btn_section_distances
-        ]
-        for index, widget in enumerate(toolbar_items):
-            row, column = divmod(index, 6)
-            toolbar.addWidget(widget, row, column)
-            if isinstance(widget, QPushButton):
-                widget.setMinimumHeight(34)
-                widget.setMinimumWidth(155)
-                widget.setToolTip(widget.text())
-                widget.setSizePolicy(widget.sizePolicy().horizontalPolicy(),
-                                     widget.sizePolicy().verticalPolicy())
-        for column in range(6):
-            toolbar.setColumnStretch(column, 1)
-        layout.addWidget(toolbar_widget)
-
+        self.btn_section_distances = QPushButton('Distância entre seções')
+        self.btn_export_png = QPushButton('Exportar prancha em PNG')
+        make_tab('Projeto', [self.btn_project_open, self.btn_project_save, self.btn_contours, self.btn_dem, self.btn_sections, self.btn_structures], True)
+        make_tab('Desenho', [self.btn_profile, self.btn_draw, self.btn_feature, self.btn_lithology, self.btn_dip, self.btn_draw_lithology, self.btn_finish, self.btn_finish_feature, self.btn_finish_lithology, self.btn_undo, self.btn_base])
+        make_tab('Edição', [self.btn_edit, self.btn_delete, self.btn_edit_lithologies, self.btn_lithology_vertices, self.btn_edit_features, self.btn_delete_feature, self.btn_edit_boreholes])
+        make_tab('Furo/Trincheira', [self.btn_borehole, self.btn_borehole_csv, self.btn_edit_boreholes])
+        make_tab('Medidas', [self.btn_measure, self.btn_section_distances, self.btn_scale])
+        make_tab('Exportar', [self.btn_layout_edit, self.btn_layout, self.btn_export_png, self.btn_export, self.btn_export_geo])
+        panel = QGroupBox('Painel de controle')
+        panel_layout = QHBoxLayout(panel)
+        for button in [self.btn_snap, self.btn_finish_lithology, self.btn_finish_feature, self.btn_delete_feature, self.btn_edit_features]: panel_layout.addWidget(button)
+        layout.addWidget(panel)
 
         self.status = QLabel("Carregue curvas e seções. Roda = zoom; botão do meio pressionado = deslocar.")
         layout.addWidget(self.status)
@@ -172,6 +169,7 @@ class GeoSectionWindow(QMainWindow):
         self.btn_project_open.clicked.connect(self.open_project)
         self.btn_project_save.clicked.connect(self.save_project)
         self.btn_export.clicked.connect(self.export_section)
+        self.btn_export_png.clicked.connect(self.export_section_png)
         self.btn_structures.clicked.connect(self.load_structures)
         self.btn_feature.clicked.connect(self.start_feature)
         self.btn_finish_feature.clicked.connect(self.finish_feature)
@@ -949,6 +947,10 @@ class GeoSectionWindow(QMainWindow):
                                         ["Contato", "Falha", "Eixo de dobra"], 0, False)
         if not ok:
             return
+        if kind == "Falha":
+            fault_type, accepted = QInputDialog.getItem(self, "Classificação da falha", "Tipo de falha:", ["Normal", "Inversa"], 0, False)
+            if not accepted: return
+            kind = "Falha " + fault_type.lower()
         self.current_feature_type = kind
         self.contact_dip_config = None
         if kind == "Contato":
@@ -1948,6 +1950,19 @@ class GeoSectionWindow(QMainWindow):
         except Exception as exc:
             self.error(f"Falha ao exportar: {exc}")
 
+
+    def export_section_png(self):
+        if not self.profile:
+            self.error('Gere um perfil antes de exportar.')
+            return
+        path, _ = QFileDialog.getSaveFileName(self, 'Exportar prancha em PNG', 'prancha_secao.png', 'PNG (*.png)')
+        if not path: return
+        if not path.lower().endswith('.png'): path += '.png'
+        try:
+            self.figure.savefig(path, dpi=300, bbox_inches='tight', facecolor='white')
+            self.status.setText(f'Prancha PNG exportada: {path}')
+        except Exception as exc:
+            self.error(f'Falha ao exportar prancha PNG: {exc}')
 
 def main():
     app = QApplication(sys.argv)
