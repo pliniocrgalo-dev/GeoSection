@@ -377,6 +377,7 @@ class GeoSectionWindow(QMainWindow):
             return
         self.draw_mode = True
         self.edit_mode = False
+        self.feature_edit_mode = False
         self.current_polygon = []
         self.status.setText("Desenho ativo: clique na seção para adicionar vértices; conclua o polígono.")
         self._refresh_controls()
@@ -479,11 +480,23 @@ class GeoSectionWindow(QMainWindow):
         self._refresh_controls()
 
     def toggle_edit(self):
-        self.edit_mode = not self.edit_mode
+        if self.edit_mode:
+            self.edit_mode = False
+            self.selected_deposit = None
+            self.status.setText("Edição de depósitos desativada.")
+            self._redraw()
+            return
+        if not self.deposits:
+            return
+        labels = [f'{d["name"]} — {d.get("lithology", "")}' for d in self.deposits]
+        choice, ok = QInputDialog.getItem(self, "Editar depósito", "Selecione o depósito:", labels, 0, False)
+        if not ok:
+            return
+        self.selected_deposit = labels.index(choice)
+        self.edit_mode = True
+        self.feature_edit_mode = False
         self.draw_mode = False
-        self.selected_deposit = len(self.deposits)-1 if self.deposits else None
-        self.status.setText("Edição de vértices ativa: arraste os pontos vermelhos. Clique novamente para sair."
-                            if self.edit_mode else "Edição de vértices desativada.")
+        self.status.setText("Edição de vértices ativa: arraste os pontos vermelhos. Clique novamente para sair.")
         self._redraw()
 
     def delete_deposit(self):
@@ -511,6 +524,7 @@ class GeoSectionWindow(QMainWindow):
         self.feature_mode = True
         self.draw_mode = False
         self.edit_mode = False
+        self.feature_edit_mode = False
         self.status.setText(f"Desenho de {kind}: clique para adicionar pontos e conclua a feição.")
         self._refresh_controls()
 
