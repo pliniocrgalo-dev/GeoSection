@@ -92,8 +92,8 @@ class GeoSectionWindow(QMainWindow):
         self.figure, self.ax = plt.subplots(figsize=(12, 7))
         self.canvas = FigureCanvas(self.figure)
         layout.addWidget(self.canvas, 1)
-        self.table = QTableWidget(0, 4)
-        self.table.setHorizontalHeaderLabels(["Depósito", "Litologia/material", "Área (m²)", "Área (ha)"])
+        self.table = QTableWidget(0, 5)
+        self.table.setHorizontalHeaderLabels(["Tipo", "Nome", "Litologia/material", "Área (m²)", "Área (ha)"])
         self.table.setMaximumHeight(145)
         layout.addWidget(self.table)
 
@@ -352,6 +352,7 @@ class GeoSectionWindow(QMainWindow):
             if len(coords) >= 3:
                 patch = MplPolygon(coords, closed=True, facecolor=dep.get("color", "#d9a441"),
                                    edgecolor="#222222", alpha=0.48, linewidth=1.5, zorder=4)
+                patch.set_label("Polígono: " + dep.get("name", ""))
                 self.ax.add_patch(patch)
                 cx = sum(p[0] for p in coords) / len(coords)
                 cy = sum(p[1] for p in coords) / len(coords)
@@ -374,7 +375,23 @@ class GeoSectionWindow(QMainWindow):
                 self.ax.annotate(f"ΔX={abs(p2[0]-p1[0]):.2f} | ΔZ={abs(p2[1]-p1[1]):.2f}",
                                  ((p1[0]+p2[0])/2, (p1[1]+p2[1])/2), fontsize=8)
         if self.profile:
-            self.ax.legend(loc="best")
+            handles, labels = self.ax.get_legend_handles_labels()
+            unique = {}
+            for handle, label in zip(handles, labels):
+                if label and not label.startswith("_"):
+                    unique.setdefault(label, handle)
+            if unique:
+                self.ax.legend(unique.values(), unique.keys(), loc="best", fontsize=8)
+            xmin, xmax = self.ax.get_xlim()
+            ymin, ymax = self.ax.get_ylim()
+            bar_x = xmin + (xmax-xmin)*0.06
+            bar_y = ymin + (ymax-ymin)*0.07
+            bar_len = (xmax-xmin)*0.18
+            self.ax.plot([bar_x, bar_x+bar_len], [bar_y, bar_y],
+                         color="black", linewidth=2.5, zorder=9)
+            self.ax.text(bar_x+bar_len/2, bar_y+(ymax-ymin)*0.025,
+                         f'{bar_len*self.profile.get("horizontal_to_m",1.0):.0f} m',
+                         ha="center", fontsize=8)
             if self.vertical_exaggeration > 0:
                 self.ax.set_aspect(1.0 / self.vertical_exaggeration, adjustable="datalim")
         self.figure.tight_layout()
@@ -465,7 +482,10 @@ class GeoSectionWindow(QMainWindow):
         if len(self.current_polygon) < 3:
             self.error("Um polígono precisa de pelo menos três vértices.")
             return
-        name, ok = QInputDialog.getText(self, "Identificação", "Nome do depósito:")
+        category, ok = QInputDialog.getItem(self, "Classe do polígono", "Tipo de objeto:", ["Depósito", "Unidade litológica", "Corpo mineralizado"], 0, False)
+        if not ok:
+            return
+        name, ok = QInputDialog.getText(self, "Identificação", "Nome/identificação:")
         if not ok:
             return
         name = name.strip() or f"Depósito {len(self.deposits)+1}"
@@ -473,7 +493,7 @@ class GeoSectionWindow(QMainWindow):
         if not ok:
             lith = ""
         color = QColorDialog.getColor(QColor("#d9a441"), self, "Cor do depósito")
-        self.deposits.append({"name": name, "lithology": lith, "section": self._active_section_key(),
+        self.deposits.append({"name": name, "category": category, "lithology": lith, "section": self._active_section_key(),
                               "color": color.name() if color.isValid() else "#d9a441",
                               "vertices": [list(p) for p in self.current_polygon]})
         self.current_polygon = []
@@ -633,7 +653,7 @@ class GeoSectionWindow(QMainWindow):
         self.table.setRowCount(len(visible))
         for i, dep in enumerate(visible):
             area = self.polygon_area(dep["vertices"]) * (self.profile.get("horizontal_to_m", 1.0) if self.profile else 1.0)
-            values = [dep["name"], dep.get("lithology", ""),
+            values = [dep.get("category", "Depósito"), dep["name"], dep.get("lithology", ""),
                       f"{area:,.2f}", f"{area/10000:,.6f}"]
             for j, value in enumerate(values):
                 self.table.setItem(i, j, QTableWidgetItem(value))
