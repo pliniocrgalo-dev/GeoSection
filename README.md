@@ -2,32 +2,44 @@
 
 Aplicativo desktop para elaboração de seções geológicas.
 
-## Recursos implementados nesta etapa
+## Recursos implementados no código
 - Importação de curvas de nível e linhas de seção em Shapefile.
-- Seleção de seção por atributo.
-- Geração de perfil a partir das interseções com curvas de nível.
-- Desenho de polígonos de depósitos diretamente no perfil.
-- Identificação do depósito, informação de litologia/material e escolha de cor.
-- Edição interativa dos vértices dos polígonos.
-- Cálculo da área planar da seção pelo método de Shoelace, em unidades quadradas do CRS, com conversão para hectares quando o CRS estiver em metros.
-- Tabela de áreas dos depósitos.
-- Salvamento e abertura de projeto GeoSection, incluindo os polígonos desenhados.
-- Exportação da composição atual em PNG, JPEG e PDF.
+- Seleção de seção por atributo e geração de perfil pelas interseções com curvas de nível.
+- Desenho, identificação, coloração e edição de vértices de polígonos de depósitos.
+- Cálculo de área planar da seção pelo método de Shoelace, com exibição em unidade² e hectares.
+- Importação de medidas estruturais por CSV e projeção no perfil como mergulho aparente.
+- Salvamento e abertura de projetos com depósitos e medidas estruturais.
+- Exportação da seção em PNG, JPEG e PDF.
 
-## Limitações conhecidas / próximas etapas
-- A área calculada é a área da seção vertical (distância horizontal × elevação), não a área em planta nem o volume do depósito.
-- O perfil usa as interseções encontradas nas curvas; interpolação contínua e tratamento avançado de curvas coincidentes ainda precisam de validação.
-- O projeto guarda os caminhos dos shapefiles originais; os dados precisam continuar acessíveis nesses caminhos.
-- Ainda serão incorporados: composição de pranchas com múltiplas seções, importação e projeção de dados estruturais (rumo, direção de mergulho e mergulho aparente), contatos, falhas, dobras, unidades litológicas, legendas configuráveis, ferramentas de medição e exportações vetoriais.
-- A versão deve ser validada com diferentes CRS, geometrias e conjuntos reais antes de ser considerada pronta para uso técnico final.
+## Formato do CSV estrutural
+O arquivo deve conter cabeçalho e colunas equivalentes a:
+- `X`: coordenada Este.
+- `Y`: coordenada Norte.
+- `DIP`: mergulho verdadeiro em graus (0 a 90).
+- `DIP_DIRECTION`: azimute da direção de mergulho, de 0 a 360°.
+
+São aceitos nomes alternativos em português/inglês reconhecidos pelo importador, como `este`, `norte`, `mergulho` e `direcao_mergulho`. As coordenadas devem estar no mesmo CRS das curvas de nível. O programa solicita uma tolerância espacial para associar os pontos à linha da seção. Pontos fora da tolerância ou sem cota interpolável são ignorados. A projeção usa a orientação da linha e calcula o mergulho aparente a partir da direção de mergulho; não substitui a validação geológica da medida e da convenção de azimute.
+
+Exemplo:
+```csv
+X,Y,DIP,DIP_DIRECTION
+650000,7935000,35,125
+650025,7935010,48,210
+```
+
+## Limitações e próximas etapas
+- A área calculada é a área da seção vertical (distância horizontal × elevação), não a área em planta nem o volume do depósito. O CRS deve usar unidade métrica para os rótulos m²/ha serem válidos.
+- O perfil ainda usa interseções pontuais com as curvas; interpolação contínua do terreno e tratamento avançado de geometrias coincidentes precisam de desenvolvimento e validação.
+- A importação estrutural assume que X/Y do CSV estão no CRS das curvas de nível e que DIP_DIRECTION é azimute da direção de mergulho.
+- Ainda serão incorporados: contatos, falhas, dobras e unidades litológicas como objetos editáveis; composição de pranchas com várias seções; legendas e escalas configuráveis; ferramentas adicionais de medição e exportações vetoriais.
+- O código e o instalador precisam passar por testes com diferentes CRS e dados reais antes de serem considerados prontos para uso técnico final.
 
 ## Desenvolvimento
-Python 3.11 ou superior. Instale as dependências com:
-
+Python 3.11 ou superior:
 ```bash
 pip install -r requirements.txt
 python main.py
 ```
 
 ## Instalador Windows
-O workflow do GitHub Actions gera um instalador Inno Setup e uma versão portátil a cada push na branch `main`. Os artefatos ficam em **Actions → Build GeoSection for Windows → Artifacts**.
+O GitHub Actions gera instalador Inno Setup e pacote portátil a cada push na branch `main`. Os artefatos ficam em **Actions → Build GeoSection for Windows → Artifacts**.
