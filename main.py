@@ -9,7 +9,7 @@ import matplotlib
 matplotlib.use("QtAgg")
 import matplotlib.pyplot as plt
 from matplotlib.backend_bases import MouseButton
-from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg as FigureCanvas
+from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg as FigureCanvas, NavigationToolbar2QT as NavigationToolbar
 from matplotlib.patches import Polygon as MplPolygon
 from shapely.geometry import LineString, Point, Polygon
 from shapely.ops import polygonize, unary_union
@@ -56,6 +56,9 @@ class GeoSectionWindow(QMainWindow):
         self.measurement_mode = False
         self.measurement_points = []
         self.feature_edit_mode = False
+        self.lithology_edit_mode = False
+        self.selected_lithology = None
+        self.selected_lithology_vertex = None
         self.selected_feature = None
         self.selected_feature_vertex = None
 
@@ -97,6 +100,9 @@ class GeoSectionWindow(QMainWindow):
         self.btn_borehole = QPushButton("Adicionar furo no perfil")
         self.btn_borehole_csv = QPushButton("Importar furos (CSV)")
         self.btn_layout_edit = QPushButton("Editar layout / rótulos")
+        self.btn_edit_boreholes = QPushButton("Editar / excluir furos")
+        self.btn_edit_lithologies = QPushButton("Editar litologias")
+        self.btn_lithology_vertices = QPushButton("Editar limites das litologias")
 
         toolbar_items = [
             self.btn_contours, self.btn_dem, self.btn_sections,
@@ -106,7 +112,8 @@ class GeoSectionWindow(QMainWindow):
             self.btn_structures, self.btn_feature, self.btn_finish_feature,
             self.btn_scale, self.btn_measure, self.btn_layout,
             self.btn_export_geo, self.btn_edit_features,
-            self.btn_delete_feature, self.btn_export, self.btn_base, self.btn_lithology, self.btn_dip, self.btn_borehole, self.btn_borehole_csv, self.btn_layout_edit
+            self.btn_delete_feature, self.btn_export, self.btn_base, self.btn_lithology, self.btn_dip, self.btn_borehole, self.btn_borehole_csv, self.btn_layout_edit, self.btn_edit_boreholes,
+            self.btn_edit_lithologies, self.btn_lithology_vertices
         ]
         for index, widget in enumerate(toolbar_items):
             row, column = divmod(index, 6)
@@ -126,6 +133,8 @@ class GeoSectionWindow(QMainWindow):
         layout.addWidget(self.status)
         self.figure, self.ax = plt.subplots(figsize=(12, 7))
         self.canvas = FigureCanvas(self.figure)
+        self.nav_toolbar = NavigationToolbar(self.canvas, self)
+        layout.addWidget(self.nav_toolbar)
         layout.addWidget(self.canvas, 1)
         self.table = QTableWidget(0, 5)
         self.table.setHorizontalHeaderLabels(["Tipo", "Nome", "Litologia/material", "Área (m²)", "Área (ha)"])
@@ -160,6 +169,9 @@ class GeoSectionWindow(QMainWindow):
         self.btn_borehole.clicked.connect(self.start_borehole)
         self.btn_borehole_csv.clicked.connect(self.load_boreholes_csv)
         self.btn_layout_edit.clicked.connect(self.edit_layout)
+        self.btn_edit_boreholes.clicked.connect(self.edit_boreholes)
+        self.btn_edit_lithologies.clicked.connect(self.edit_lithologies)
+        self.btn_lithology_vertices.clicked.connect(self.toggle_lithology_edit)
         self.canvas.mpl_connect("button_press_event", self.on_mouse_press)
         self.canvas.mpl_connect("motion_notify_event", self.on_mouse_move)
         self.canvas.mpl_connect("button_release_event", self.on_mouse_release)
@@ -707,6 +719,9 @@ class GeoSectionWindow(QMainWindow):
                 self.status.setText(f"ΔX={abs(p2[0]-p1[0]):.2f}; ΔZ={abs(p2[1]-p1[1]):.2f}; "
                                     f"distância no plano={math.hypot(p2[0]-p1[0], p2[1]-p1[1]):.2f}")
             return
+        if self.lithology_edit_mode and event.button == MouseButton.LEFT:
+            self._pick_lithology_vertex(point)
+            return
         if self.feature_edit_mode and event.button == MouseButton.LEFT:
             self._pick_feature_vertex(point)
             return
@@ -734,6 +749,12 @@ class GeoSectionWindow(QMainWindow):
     def on_mouse_move(self, event):
         if not self.dragging or event.inaxes != self.ax or event.xdata is None or event.ydata is None:
             return
+        if self.lithology_edit_mode:
+            if self.selected_lithology is None or self.selected_lithology_vertex is None:
+                return
+            self.lithologies[self.selected_lithology]["vertices"][self.selected_lithology_vertex] = (float(event.xdata), float(event.ydata))
+            self._redraw()
+            return
         if self.feature_edit_mode:
             if self.selected_feature is None or self.selected_feature_vertex is None:
                 return
@@ -752,6 +773,7 @@ class GeoSectionWindow(QMainWindow):
             self.dragging = False
             self.selected_vertex = None
             self.selected_feature_vertex = None
+            self.selected_lithology_vertex = None
             self._redraw()
 
     def finish_polygon(self):
@@ -897,6 +919,9 @@ class GeoSectionWindow(QMainWindow):
                        and p.representative_point().y >= self.profile_base - 1e-6]
             if not regions:
                 raise ValueError("Não foi possível fechar polígonos. Os contatos precisam conectar a superfície, outros contatos ou a base.")
+            if len(regions) > 6:
+                QMessageBox.warning(self, "Limite de litologias", f"Foram identificadas {len(regions)} regiões. Serão cadastradas somente as seis primeiras, conforme o limite do projeto.")
+                regions = regions[:6]
             created = []
             for idx, poly in enumerate(regions, 1):
                 name, ok = QInputDialog.getText(self, "Identificar litologia",
@@ -939,6 +964,175 @@ class GeoSectionWindow(QMainWindow):
         self.dip_draw_mode = True
         self.status.setText("Clique no ponto de origem da camada para traçar o mergulho.")
         
+
+    def _pick_lithology_vertex(self, point):
+        active = self._active_section_key()
+        candidates = []
+        for li, lith in enumerate(self.lithologies):
+            if lith.get("section", active) != active:
+                continue
+            for vi, vertex in enumerate(lith.get("vertices", [])):
+                dist = (vertex[0]-point[0])**2 + (vertex[1]-point[1])**2
+                candidates.append((dist, li, vi))
+        if not candidates:
+            return
+        dist, li, vi = min(candidates)
+        xspan = max(self.ax.get_xlim()[1]-self.ax.get_xlim()[0], 1)
+        yspan = max(self.ax.get_ylim()[1]-self.ax.get_ylim()[0], 1)
+        if dist <= (0.025*xspan)**2 + (0.025*yspan)**2:
+            self.selected_lithology, self.selected_lithology_vertex = li, vi
+            self.dragging = True
+
+    def toggle_lithology_edit(self):
+        if not any(l.get("section", self._active_section_key()) == self._active_section_key()
+                   for l in self.lithologies):
+            self.error("Não há litologias nesta seção.")
+            return
+        self.lithology_edit_mode = not self.lithology_edit_mode
+        self.feature_edit_mode = self.edit_mode = self.draw_mode = False
+        self.selected_lithology = None
+        self.status.setText("Edição dos limites ativa: arraste os vértices da litologia. Clique novamente para sair."
+                            if self.lithology_edit_mode else "Edição dos limites desativada.")
+        self._redraw()
+
+    def edit_boreholes(self):
+        active = self._active_section_key()
+        indices = [i for i, h in enumerate(self.boreholes) if h.get("section", active) == active]
+        if not indices:
+            self.error("Não há furos cadastrados nesta seção.")
+            return
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Editar dados dos furos e trincheiras")
+        dialog.resize(760, 560)
+        outer = QVBoxLayout(dialog)
+        selector = QComboBox()
+        for i in indices:
+            selector.addItem(self.boreholes[i].get("name", f"Furo {i+1}"), i)
+        outer.addWidget(QLabel("Furo:"))
+        outer.addWidget(selector)
+        form = QFormLayout()
+        name_edit, type_edit = QLineEdit(), QLineEdit()
+        station_edit, top_edit, width_edit = QLineEdit(), QLineEdit(), QLineEdit()
+        for label, widget in [("Identificação", name_edit), ("Tipo", type_edit),
+                              ("Estaca/distância no perfil", station_edit),
+                              ("Cota do topo (m)", top_edit), ("Largura gráfica", width_edit)]:
+            form.addRow(label, widget)
+        outer.addLayout(form)
+        outer.addWidget(QLabel("Camadas (profundidade acumulada até a base):"))
+        layers = QTableWidget(0, 3)
+        layers.setHorizontalHeaderLabels(["Litologia/descrição", "Profundidade final (m)", "Cor"])
+        outer.addWidget(layers, 1)
+        row_buttons = QHBoxLayout()
+        add_layer, remove_layer = QPushButton("Adicionar camada"), QPushButton("Remover camada")
+        row_buttons.addWidget(add_layer); row_buttons.addWidget(remove_layer)
+        outer.addLayout(row_buttons)
+        def load_selected():
+            hole = self.boreholes[selector.currentData()]
+            name_edit.setText(str(hole.get("name", "")))
+            type_edit.setText(str(hole.get("type", "Sondagem")))
+            station_edit.setText(str(hole.get("station", 0)))
+            top_edit.setText(str(hole.get("top_elevation", 0)))
+            width_edit.setText(str(hole.get("width", 2)))
+            layers.setRowCount(0)
+            for layer in hole.get("layers", [])[:6]:
+                row = layers.rowCount(); layers.insertRow(row)
+                for col, value in enumerate([layer.get("lithology", ""), layer.get("bottom_depth", ""),
+                                             layer.get("color", "#d9e6c3")]):
+                    layers.setItem(row, col, QTableWidgetItem(str(value)))
+        def add_row():
+            if layers.rowCount() >= 6:
+                QMessageBox.warning(dialog, "Limite", "Cada furo pode conter no máximo seis camadas.")
+                return
+            row = layers.rowCount(); layers.insertRow(row)
+            for col, value in enumerate(["Nova camada", "", "#d9e6c3"]):
+                layers.setItem(row, col, QTableWidgetItem(value))
+        def remove_row():
+            if layers.currentRow() >= 0:
+                layers.removeRow(layers.currentRow())
+        selector.currentIndexChanged.connect(load_selected)
+        add_layer.clicked.connect(add_row); remove_layer.clicked.connect(remove_row)
+        load_selected()
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
+        delete_btn = QPushButton("Excluir este furo")
+        buttons.addButton(delete_btn, QDialogButtonBox.ButtonRole.DestructiveRole)
+        buttons.accepted.connect(dialog.accept); buttons.rejected.connect(dialog.reject)
+        outer.addWidget(buttons)
+        def delete_current():
+            idx = selector.currentData()
+            if QMessageBox.question(dialog, "Confirmar exclusão", "Excluir o furo selecionado?") == QMessageBox.StandardButton.Yes:
+                self.boreholes.pop(idx)
+                dialog.accept()
+                self._redraw()
+        delete_btn.clicked.connect(delete_current)
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            # If deletion already occurred, the selected object no longer exists.
+            idx = selector.currentData()
+            if idx is not None and idx < len(self.boreholes):
+                hole = self.boreholes[idx]
+                try:
+                    station, top, width = float(station_edit.text()), float(top_edit.text()), float(width_edit.text())
+                    parsed = []
+                    previous = 0.0
+                    for row in range(layers.rowCount()):
+                        lith = layers.item(row, 0).text().strip() if layers.item(row, 0) else ""
+                        depth = float(layers.item(row, 1).text().replace(",", ".")) if layers.item(row, 1) else 0
+                        color = layers.item(row, 2).text().strip() if layers.item(row, 2) else "#d9e6c3"
+                        if not lith or depth <= previous:
+                            raise ValueError("Preencha a litologia e informe profundidades acumuladas crescentes.")
+                        parsed.append({"lithology": lith, "bottom_depth": depth, "color": color or "#d9e6c3"})
+                        previous = depth
+                    if not 0 <= station <= float(self.profile.get("length", station)):
+                        raise ValueError("A posição do furo deve estar dentro da extensão do perfil.")
+                    hole.update({"name": name_edit.text().strip() or "Furo", "type": type_edit.text().strip() or "Sondagem",
+                                 "station": station, "top_elevation": top, "width": width, "layers": parsed})
+                except Exception as exc:
+                    self.error(f"Dados do furo não foram salvos: {exc}")
+            self._redraw()
+
+    def edit_lithologies(self):
+        active = self._active_section_key()
+        indices = [i for i, l in enumerate(self.lithologies) if l.get("section", active) == active]
+        if not indices:
+            self.error("Não há litologias cadastradas nesta seção.")
+            return
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Editar litologias e limites")
+        dialog.resize(760, 460)
+        outer = QVBoxLayout(dialog)
+        table = QTableWidget(len(indices), 3)
+        table.setHorizontalHeaderLabels(["Nome", "Cor (hexadecimal)", "Número de vértices"])
+        for row, idx in enumerate(indices):
+            lith = self.lithologies[idx]
+            table.setItem(row, 0, QTableWidgetItem(lith.get("name", "")))
+            table.setItem(row, 1, QTableWidgetItem(lith.get("color", "#d9e6c3")))
+            table.setItem(row, 2, QTableWidgetItem(str(len(lith.get("vertices", []))))
+            table.item(row, 2).setFlags(table.item(row, 2).flags() & ~Qt.ItemFlag.ItemIsEditable)
+        outer.addWidget(table)
+        outer.addWidget(QLabel("Para alterar os limites, feche esta janela e use 'Editar limites das litologias' para arrastar os vértices no perfil."))
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
+        delete_btn = QPushButton("Excluir litologia selecionada")
+        buttons.addButton(delete_btn, QDialogButtonBox.ButtonRole.DestructiveRole)
+        buttons.accepted.connect(dialog.accept); buttons.rejected.connect(dialog.reject)
+        outer.addWidget(buttons)
+        def delete_selected():
+            row = table.currentRow()
+            if row < 0:
+                QMessageBox.information(dialog, "Seleção", "Selecione uma linha para excluir.")
+                return
+            idx = indices[row]
+            self.lithologies.pop(idx)
+            indices.pop(row)
+            table.removeRow(row)
+        delete_btn.clicked.connect(delete_selected)
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            for row, idx in enumerate(indices):
+                if row < table.rowCount() and idx < len(self.lithologies):
+                    self.lithologies[idx]["name"] = table.item(row, 0).text().strip() or "Litologia"
+                    color = table.item(row, 1).text().strip()
+                    if len(color) == 7 and color.startswith("#"):
+                        self.lithologies[idx]["color"] = color
+            self._redraw()
+
     def _pick_feature_vertex(self, point):
         candidates = []
         active = self._active_section_key()
