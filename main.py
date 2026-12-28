@@ -1659,7 +1659,7 @@ class GeoSectionWindow(QMainWindow):
         source = Path(source_path).expanduser().resolve()
         if not source.exists():
             raise FileNotFoundError(f"Arquivo de origem não encontrado: {source}")
-        asset_dir = project_dir / (project_dir.stem + "_dados") / role
+        asset_dir = project_dir.parent / (project_dir.stem + "_dados") / role
         asset_dir.mkdir(parents=True, exist_ok=True)
         if source.suffix.lower() == ".shp":
             # Copia o conjunto completo do shapefile (SHP, SHX, DBF, PRJ, CPG etc.).
@@ -1718,7 +1718,7 @@ class GeoSectionWindow(QMainWindow):
                 # Mantém os campos antigos para compatibilidade com projetos v1/v2.
                 "contours": assets["contours"], "sections": assets["sections"],
                 "dem": assets["dem"], "structures_path": assets["structures_path"],
-                "section_index": self.section_combo.currentData(),
+                "section_index": (self.section_combo.currentData().item() if hasattr(self.section_combo.currentData(), "item") else self.section_combo.currentData()),
                 "section_name": self.section_combo.currentText(),
                 "profile": self.profile,
                 "deposits": self.deposits, "structures": self.structures,
