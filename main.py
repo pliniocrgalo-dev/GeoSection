@@ -6,235 +6,430 @@ import geopandas as gpd
 import matplotlib
 matplotlib.use("QtAgg")
 import matplotlib.pyplot as plt
+from matplotlib.backend_bases import MouseButton
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg as FigureCanvas
+from matplotlib.patches import Polygon as MplPolygon
+from shapely.geometry import LineString, Point
+
 from PySide6.QtWidgets import (
-    QApplication, QComboBox, QFileDialog, QLabel, QMainWindow,
-    QMessageBox, QPushButton, QHBoxLayout, QVBoxLayout, QWidget
+    QApplication, QComboBox, QFileDialog, QLabel, QMainWindow, QMessageBox,
+    QPushButton, QHBoxLayout, QVBoxLayout, QWidget, QInputDialog, QTableWidget,
+    QTableWidgetItem, QDialog, QDialogButtonBox, QFormLayout, QLineEdit,
+    QColorDialog, QToolBar, QAction
 )
+from PySide6.QtGui import QColor
+from PySide6.QtCore import Qt
 
 
 class GeoSectionWindow(QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("GeoSection — Perfis Geológicos")
-        self.resize(1150, 760)
+        self.setWindowTitle("GeoSection — Seções Geológicas")
+        self.resize(1400, 900)
         self.contours = None
         self.sections = None
         self.contour_path = None
         self.section_path = None
+        self.profile = None
+        self.deposits = []
+        self.current_polygon = []
+        self.draw_mode = False
+        self.selected_vertex = None
+        self.dragging = False
+        self.project_path = None
 
         root = QWidget()
         self.setCentralWidget(root)
         layout = QVBoxLayout(root)
         toolbar = QHBoxLayout()
-
-        self.btn_contours = QPushButton("Abrir curvas de nível (SHP)")
-        self.btn_sections = QPushButton("Abrir linhas de seção (SHP)")
+        self.btn_contours = QPushButton("Abrir curvas (SHP)")
+        self.btn_sections = QPushButton("Abrir seções (SHP)")
         self.section_combo = QComboBox()
-        self.section_combo.setMinimumWidth(160)
-        self.btn_plot = QPushButton("Gerar perfil")
-        self.btn_export = QPushButton("Exportar perfil")
-        self.btn_project = QPushButton("Salvar projeto")
-
-        for widget in (self.btn_contours, self.btn_sections, QLabel("Seção:"),
-                       self.section_combo, self.btn_plot, self.btn_export,
-                       self.btn_project):
-            toolbar.addWidget(widget)
+        self.section_combo.setMinimumWidth(130)
+        self.btn_profile = QPushButton("Gerar perfil")
+        self.btn_draw = QPushButton("Desenhar depósito")
+        self.btn_finish = QPushButton("Concluir polígono")
+        self.btn_undo = QPushButton("Desfazer ponto")
+        self.btn_edit = QPushButton("Editar vértices")
+        self.btn_delete = QPushButton("Excluir depósito")
+        self.btn_project_open = QPushButton("Abrir projeto")
+        self.btn_project_save = QPushButton("Salvar projeto")
+        self.btn_export = QPushButton("Exportar seção")
+        for w in (self.btn_contours, self.btn_sections, QLabel("Seção:"), self.section_combo,
+                  self.btn_profile, self.btn_draw, self.btn_finish, self.btn_undo,
+                  self.btn_edit, self.btn_delete, self.btn_project_open,
+                  self.btn_project_save, self.btn_export):
+            toolbar.addWidget(w)
         layout.addLayout(toolbar)
 
-        self.status = QLabel("Carregue os shapefiles de curvas de nível e linhas de seção.")
+        self.status = QLabel("Carregue curvas de nível e linhas de seção para começar.")
         layout.addWidget(self.status)
-        self.figure, self.ax = plt.subplots(figsize=(11, 6))
+        self.figure, self.ax = plt.subplots(figsize=(12, 7))
         self.canvas = FigureCanvas(self.figure)
         layout.addWidget(self.canvas, 1)
+        self.table = QTableWidget(0, 4)
+        self.table.setHorizontalHeaderLabels(["Depósito", "Litologia/material", "Área (m²)", "Área (ha)"])
+        self.table.setMaximumHeight(145)
+        layout.addWidget(self.table)
 
         self.btn_contours.clicked.connect(self.load_contours)
         self.btn_sections.clicked.connect(self.load_sections)
-        self.btn_plot.clicked.connect(self.plot_profile)
-        self.btn_export.clicked.connect(self.export_profile)
-        self.btn_project.clicked.connect(self.save_project)
+        self.btn_profile.clicked.connect(self.plot_profile)
         self.section_combo.currentIndexChanged.connect(self.plot_profile)
+        self.btn_draw.clicked.connect(self.start_drawing)
+        self.btn_finish.clicked.connect(self.finish_polygon)
+        self.btn_undo.clicked.connect(self.undo_point)
+        self.btn_edit.clicked.connect(self.toggle_edit)
+        self.btn_delete.clicked.connect(self.delete_deposit)
+        self.btn_project_open.clicked.connect(self.open_project)
+        self.btn_project_save.clicked.connect(self.save_project)
+        self.btn_export.clicked.connect(self.export_section)
+        self.canvas.mpl_connect("button_press_event", self.on_mouse_press)
+        self.canvas.mpl_connect("motion_notify_event", self.on_mouse_move)
+        self.canvas.mpl_connect("button_release_event", self.on_mouse_release)
+        self.canvas.mpl_connect("key_press_event", self.on_key)
 
-    def inform_error(self, message):
-        QMessageBox.critical(self, "GeoSection", message)
+        self.edit_mode = False
+        self.selected_deposit = None
+        self._refresh_controls()
+
+    def error(self, msg):
+        QMessageBox.critical(self, "GeoSection", str(msg))
+
+    def _refresh_controls(self):
+        ready = self.contours is not None and self.sections is not None
+        self.btn_profile.setEnabled(ready)
+        self.btn_draw.setEnabled(self.profile is not None and not self.draw_mode)
+        self.btn_finish.setEnabled(self.draw_mode)
+        self.btn_undo.setEnabled(self.draw_mode and bool(self.current_polygon))
+        self.btn_edit.setEnabled(bool(self.deposits))
+        self.btn_delete.setEnabled(bool(self.deposits))
 
     def load_contours(self):
-        path, _ = QFileDialog.getOpenFileName(
-            self, "Selecionar curvas de nível", "", "Shapefile (*.shp)"
-        )
+        path, _ = QFileDialog.getOpenFileName(self, "Curvas de nível", "", "Shapefile (*.shp)")
         if not path:
             return
         try:
             data = gpd.read_file(path)
             if data.empty or data.crs is None:
-                raise ValueError("O arquivo está vazio ou não possui sistema de referência (CRS).")
-            self.contours = data
-            self.contour_path = path
-            fields = ", ".join(map(str, data.columns))
-            self.status.setText(
-                f"Curvas carregadas: {len(data)} feições | CRS: {data.crs} | Campos: {fields}"
-            )
-            self.try_enable_plot()
+                raise ValueError("Arquivo vazio ou sem sistema de referência (CRS).")
+            if not data.geometry.geom_type.isin(["LineString", "MultiLineString"]).all():
+                raise ValueError("As curvas devem ser geometrias lineares.")
+            self.contours, self.contour_path = data, path
+            self.status.setText(f"Curvas: {len(data)} feições | CRS: {data.crs}")
+            self._refresh_controls()
         except Exception as exc:
-            self.inform_error(f"Não foi possível abrir as curvas de nível.\n{exc}")
+            self.error(exc)
 
     def load_sections(self):
-        path, _ = QFileDialog.getOpenFileName(
-            self, "Selecionar linhas de seção", "", "Shapefile (*.shp)"
-        )
+        path, _ = QFileDialog.getOpenFileName(self, "Linhas de seção", "", "Shapefile (*.shp)")
         if not path:
             return
         try:
             data = gpd.read_file(path)
             if data.empty or data.crs is None:
-                raise ValueError("O arquivo está vazio ou não possui CRS.")
-            self.sections = data
-            self.section_path = path
+                raise ValueError("Arquivo vazio ou sem CRS.")
+            self.sections, self.section_path = data, path
             self.section_combo.clear()
-            name_field = next((f for f in ("nome", "NOME", "name", "NAME", "id", "ID")
-                               if f in data.columns), None)
-            self.section_names = []
-            for idx, row in data.iterrows():
-                name = str(row[name_field]) if name_field else f"Seção {idx + 1}"
-                self.section_names.append((idx, name))
+            field = next((f for f in ("nome", "NOME", "name", "NAME", "id", "ID")
+                          if f in data.columns), None)
+            self.section_rows = []
+            for pos, (idx, row) in enumerate(data.iterrows()):
+                name = str(row[field]) if field else f"Seção {pos + 1}"
+                self.section_rows.append((idx, name))
                 self.section_combo.addItem(name, idx)
-            self.status.setText(
-                f"Seções carregadas: {len(data)} feições | CRS: {data.crs}"
-            )
-            self.try_enable_plot()
+            self.status.setText(f"Seções: {len(data)} feições | CRS: {data.crs}")
+            self._refresh_controls()
         except Exception as exc:
-            self.inform_error(f"Não foi possível abrir as linhas de seção.\n{exc}")
+            self.error(exc)
 
-    def try_enable_plot(self):
-        ready = self.contours is not None and self.sections is not None
-        self.btn_plot.setEnabled(ready)
-        if ready and self.contours.crs != self.sections.crs:
-            self.status.setText(
-                "Atenção: os CRS são diferentes. As linhas de seção serão reprojetadas "
-                "para o CRS das curvas antes do cálculo."
-            )
-
-    def selected_section(self):
-        if self.sections is None or self.section_combo.currentIndex() < 0:
+    def _selected_line(self):
+        if self.sections is None or self.contours is None or self.section_combo.currentIndex() < 0:
             return None
         idx = self.section_combo.currentData()
-        row = self.sections.loc[idx]
-        geom = row.geometry
+        geom = self.sections.loc[idx].geometry
         if self.sections.crs != self.contours.crs:
-            one = gpd.GeoSeries([geom], crs=self.sections.crs).to_crs(self.contours.crs)
-            geom = one.iloc[0]
+            geom = gpd.GeoSeries([geom], crs=self.sections.crs).to_crs(self.contours.crs).iloc[0]
+        if geom.geom_type == "MultiLineString":
+            geom = max(geom.geoms, key=lambda g: g.length)
+        if geom.geom_type != "LineString":
+            raise ValueError("A feição selecionada não é uma linha.")
         return geom
+
+    def _elevation_field(self):
+        return next((f for f in ("ELEV", "elev", "ELEVATION", "elevation", "COTA", "cota", "Z")
+                     if f in self.contours.columns), None)
 
     def plot_profile(self):
         if self.contours is None or self.sections is None:
             return
         try:
-            section = self.selected_section()
-            if section is None or section.is_empty:
-                return
-            if section.geom_type == "MultiLineString":
-                section = max(section.geoms, key=lambda g: g.length)
-            if section.geom_type != "LineString":
-                raise ValueError("A feição selecionada não é uma linha.")
-            elev_field = next((f for f in ("ELEV", "elev", "ELEVATION", "elevation",
-                                           "COTA", "cota", "Z") if f in self.contours.columns), None)
-            if elev_field is None:
-                raise ValueError(
-                    "Não encontrei o campo de altitude. Campos disponíveis: "
-                    + ", ".join(map(str, self.contours.columns))
-                )
-
-            distances, elevations = [], []
+            line = self._selected_line()
+            field = self._elevation_field()
+            if field is None:
+                raise ValueError("Campo de altitude não encontrado. Campos: " +
+                                 ", ".join(map(str, self.contours.columns)))
+            samples = []
             for _, row in self.contours.iterrows():
                 geom = row.geometry
                 if geom is None or geom.is_empty:
                     continue
-                if self.contours.crs != self.sections.crs and self.sections.crs is not None:
-                    pass
-                intersection = section.intersection(geom)
-                points = []
-                if intersection.is_empty:
+                inter = line.intersection(geom)
+                pts = []
+                if inter.is_empty:
                     continue
-                if intersection.geom_type == "Point":
-                    points = [intersection]
-                elif intersection.geom_type == "MultiPoint":
-                    points = list(intersection.geoms)
-                elif intersection.geom_type == "GeometryCollection":
-                    points = [g for g in intersection.geoms if g.geom_type == "Point"]
-                elif intersection.geom_type == "LineString":
-                    points = [intersection.interpolate(0.5, normalized=True)]
-                elif intersection.geom_type == "MultiLineString":
-                    points = [g.interpolate(0.5, normalized=True) for g in intersection.geoms]
+                if inter.geom_type == "Point":
+                    pts = [inter]
+                elif inter.geom_type == "MultiPoint":
+                    pts = list(inter.geoms)
+                elif inter.geom_type in ("LineString", "MultiLineString"):
+                    geoms = [inter] if inter.geom_type == "LineString" else list(inter.geoms)
+                    pts = [g.interpolate(0.5, normalized=True) for g in geoms]
+                elif inter.geom_type == "GeometryCollection":
+                    pts = [g for g in inter.geoms if g.geom_type == "Point"]
                 try:
-                    z = float(row[elev_field])
+                    z = float(row[field])
                 except (TypeError, ValueError):
                     continue
-                for point in points:
-                    distances.append(section.project(point))
-                    elevations.append(z)
-
-            if not distances:
-                raise ValueError("A seção não intersectou nenhuma curva de nível.")
-
-            pairs = sorted(zip(distances, elevations))
-            # Remove duplicate distances while preserving the first elevation.
+                samples.extend((line.project(p), z) for p in pts)
+            if not samples:
+                raise ValueError("A seção não intersectou curvas de nível.")
+            samples.sort()
             clean = []
-            for d, z in pairs:
+            for d, z in samples:
                 if not clean or abs(d - clean[-1][0]) > 0.001:
                     clean.append((d, z))
-            x = [p[0] for p in clean]
-            y = [p[1] for p in clean]
-
-            self.ax.clear()
-            self.ax.plot(x, y, marker="o", linewidth=1.8, label="Superfície topográfica")
-            self.ax.set_title(self.section_combo.currentText())
-            self.ax.set_xlabel("Distância ao longo da seção (m, conforme unidade do CRS)")
-            self.ax.set_ylabel("Elevação (m)")
-            self.ax.grid(True, alpha=0.3)
-            self.ax.legend()
-            self.figure.tight_layout()
-            self.canvas.draw()
-            self.status.setText(
-                f"Perfil calculado: {len(clean)} pontos de interseção | "
-                f"extensão da seção: {section.length:.2f} unidades do CRS"
-            )
-            self.last_profile = {"distance": x, "elevation": y}
+            self.profile = {"distance": [p[0] for p in clean],
+                            "elevation": [p[1] for p in clean],
+                            "length": float(line.length),
+                            "section_name": self.section_combo.currentText()}
+            self._redraw()
+            self.status.setText(f"Perfil gerado: {len(clean)} interseções. "
+                                f"Extensão: {line.length:.2f} unidades do CRS.")
+            self._refresh_controls()
         except Exception as exc:
-            self.inform_error(str(exc))
+            self.error(exc)
 
-    def export_profile(self):
-        if not hasattr(self, "last_profile"):
-            self.inform_error("Gere um perfil antes de exportar.")
+    def _redraw(self):
+        self.ax.clear()
+        if self.profile:
+            x, y = self.profile["distance"], self.profile["elevation"]
+            self.ax.plot(x, y, color="#4b6572", marker="o", linewidth=1.8,
+                         label="Superfície topográfica", zorder=2)
+            self.ax.set_title(self.profile.get("section_name", "Seção geológica"))
+            self.ax.set_xlabel("Distância ao longo da seção (unidade do CRS)")
+            self.ax.set_ylabel("Elevação (m)")
+            self.ax.grid(True, alpha=0.25)
+        for i, dep in enumerate(self.deposits):
+            coords = dep["vertices"]
+            if len(coords) >= 3:
+                patch = MplPolygon(coords, closed=True, facecolor=dep.get("color", "#d9a441"),
+                                   edgecolor="#222222", alpha=0.48, linewidth=1.5, zorder=4)
+                self.ax.add_patch(patch)
+                cx = sum(p[0] for p in coords) / len(coords)
+                cy = sum(p[1] for p in coords) / len(coords)
+                self.ax.text(cx, cy, dep.get("name", f"Depósito {i+1}"),
+                             ha="center", va="center", fontsize=9, zorder=6)
+                if self.edit_mode and i == self.selected_deposit:
+                    self.ax.scatter([p[0] for p in coords], [p[1] for p in coords],
+                                    s=35, color="#d62728", zorder=7)
+        if self.current_polygon:
+            xs = [p[0] for p in self.current_polygon]
+            ys = [p[1] for p in self.current_polygon]
+            self.ax.plot(xs, ys, "r--o", linewidth=1.4, zorder=8)
+        if self.profile:
+            self.ax.legend(loc="best")
+        self.figure.tight_layout()
+        self.canvas.draw_idle()
+        self._update_table()
+
+    def start_drawing(self):
+        if not self.profile:
+            self.error("Gere o perfil topográfico antes de desenhar.")
             return
-        path, selected = QFileDialog.getSaveFileName(
-            self, "Exportar perfil", "perfil.png",
-            "PNG (*.png);;JPEG (*.jpg);;PDF (*.pdf)"
-        )
+        self.draw_mode = True
+        self.edit_mode = False
+        self.current_polygon = []
+        self.status.setText("Desenho ativo: clique na seção para adicionar vértices; conclua o polígono.")
+        self._refresh_controls()
+
+    def on_mouse_press(self, event):
+        if event.inaxes != self.ax or event.xdata is None or event.ydata is None:
+            return
+        point = (float(event.xdata), float(event.ydata))
+        if self.draw_mode and event.button == MouseButton.LEFT:
+            self.current_polygon.append(point)
+            self._redraw()
+            return
+        if self.edit_mode and event.button == MouseButton.LEFT:
+            self._pick_vertex(point)
+
+    def _pick_vertex(self, point):
+        if not self.deposits:
+            return
+        if self.selected_deposit is None:
+            self.selected_deposit = len(self.deposits) - 1
+        vertices = self.deposits[self.selected_deposit]["vertices"]
+        if not vertices:
+            return
+        distances = [((p[0]-point[0])**2 + (p[1]-point[1])**2, j)
+                     for j, p in enumerate(vertices)]
+        dist, idx = min(distances)
+        xspan = max(self.ax.get_xlim()[1]-self.ax.get_xlim()[0], 1)
+        yspan = max(self.ax.get_ylim()[1]-self.ax.get_ylim()[0], 1)
+        tolerance = (0.025*xspan)**2 + (0.025*yspan)**2
+        if dist <= tolerance:
+            self.selected_vertex = idx
+            self.dragging = True
+
+    def on_mouse_move(self, event):
+        if not self.dragging or event.inaxes != self.ax or event.xdata is None or event.ydata is None:
+            return
+        if self.selected_deposit is None or self.selected_vertex is None:
+            return
+        self.deposits[self.selected_deposit]["vertices"][self.selected_vertex] = (
+            float(event.xdata), float(event.ydata))
+        self._redraw()
+
+    def on_mouse_release(self, event):
+        if self.dragging:
+            self.dragging = False
+            self.selected_vertex = None
+            self._redraw()
+
+    def finish_polygon(self):
+        if len(self.current_polygon) < 3:
+            self.error("Um polígono precisa de pelo menos três vértices.")
+            return
+        name, ok = QInputDialog.getText(self, "Identificação", "Nome do depósito:")
+        if not ok:
+            return
+        name = name.strip() or f"Depósito {len(self.deposits)+1}"
+        lith, ok = QInputDialog.getText(self, "Material", "Litologia/material (opcional):")
+        if not ok:
+            lith = ""
+        color = QColorDialog.getColor(QColor("#d9a441"), self, "Cor do depósito")
+        self.deposits.append({"name": name, "lithology": lith,
+                              "color": color.name() if color.isValid() else "#d9a441",
+                              "vertices": [list(p) for p in self.current_polygon]})
+        self.current_polygon = []
+        self.draw_mode = False
+        self.selected_deposit = len(self.deposits) - 1
+        self._redraw()
+        self.status.setText(f"{name} adicionado à seção.")
+        self._refresh_controls()
+
+    def undo_point(self):
+        if self.current_polygon:
+            self.current_polygon.pop()
+            self._redraw()
+        self._refresh_controls()
+
+    def toggle_edit(self):
+        self.edit_mode = not self.edit_mode
+        self.draw_mode = False
+        self.selected_deposit = len(self.deposits)-1 if self.deposits else None
+        self.status.setText("Edição de vértices ativa: arraste os pontos vermelhos. Clique novamente para sair."
+                            if self.edit_mode else "Edição de vértices desativada.")
+        self._redraw()
+
+    def delete_deposit(self):
+        if not self.deposits:
+            return
+        labels = [f'{d["name"]} — {d.get("lithology","")}' for d in self.deposits]
+        choice, ok = QInputDialog.getItem(self, "Excluir depósito", "Selecione:", labels, 0, False)
+        if ok:
+            self.deposits.pop(labels.index(choice))
+            self.selected_deposit = len(self.deposits)-1 if self.deposits else None
+            self._redraw()
+            self._refresh_controls()
+
+    def on_key(self, event):
+        if event.key == "escape" and self.draw_mode:
+            self.current_polygon = []
+            self.draw_mode = False
+            self._redraw()
+            self._refresh_controls()
+
+    @staticmethod
+    def polygon_area(vertices):
+        if len(vertices) < 3:
+            return 0.0
+        # Shoelace formula: planar cross-sectional area in profile units squared.
+        return abs(sum(vertices[i][0]*vertices[(i+1) % len(vertices)][1] -
+                       vertices[(i+1) % len(vertices)][0]*vertices[i][1]
+                       for i in range(len(vertices)))) / 2.0
+
+    def _update_table(self):
+        self.table.setRowCount(len(self.deposits))
+        for i, dep in enumerate(self.deposits):
+            area = self.polygon_area(dep["vertices"])
+            values = [dep["name"], dep.get("lithology", ""),
+                      f"{area:,.2f}", f"{area/10000:,.6f}"]
+            for j, value in enumerate(values):
+                self.table.setItem(i, j, QTableWidgetItem(value))
+
+    def save_project(self):
+        if not self.contour_path or not self.section_path:
+            self.error("Carregue curvas e linhas de seção antes de salvar.")
+            return
+        path, _ = QFileDialog.getSaveFileName(self, "Salvar projeto", "projeto.geosection",
+                                               "Projeto GeoSection (*.geosection)")
+        if not path:
+            return
+        data = {"format_version": 2, "contours": self.contour_path,
+                "sections": self.section_path, "section_index": self.section_combo.currentData(),
+                "deposits": self.deposits}
+        try:
+            Path(path).write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+            self.project_path = path
+            self.status.setText(f"Projeto salvo: {path}")
+        except Exception as exc:
+            self.error(f"Falha ao salvar projeto: {exc}")
+
+    def open_project(self):
+        path, _ = QFileDialog.getOpenFileName(self, "Abrir projeto", "", "Projeto GeoSection (*.geosection)")
+        if not path:
+            return
+        try:
+            data = json.loads(Path(path).read_text(encoding="utf-8"))
+            contours_path, sections_path = data["contours"], data["sections"]
+            if not Path(contours_path).exists() or not Path(sections_path).exists():
+                raise FileNotFoundError("Não foi possível localizar um dos shapefiles salvos no projeto.")
+            self.contours = gpd.read_file(contours_path)
+            self.sections = gpd.read_file(sections_path)
+            self.contour_path, self.section_path = contours_path, sections_path
+            self.deposits = data.get("deposits", [])
+            self.section_combo.clear()
+            field = next((f for f in ("nome", "NOME", "name", "NAME", "id", "ID")
+                          if f in self.sections.columns), None)
+            for pos, (idx, row) in enumerate(self.sections.iterrows()):
+                self.section_combo.addItem(str(row[field]) if field else f"Seção {pos+1}", idx)
+            target = data.get("section_index")
+            pos = self.section_combo.findData(target)
+            if pos >= 0:
+                self.section_combo.setCurrentIndex(pos)
+            self.project_path = path
+            self._refresh_controls()
+            self.plot_profile()
+            self.status.setText(f"Projeto aberto: {path}")
+        except Exception as exc:
+            self.error(f"Não foi possível abrir o projeto: {exc}")
+
+    def export_section(self):
+        if not self.profile:
+            self.error("Gere um perfil antes de exportar.")
+            return
+        path, _ = QFileDialog.getSaveFileName(
+            self, "Exportar seção", "secao.png",
+            "PNG (*.png);;JPEG (*.jpg *.jpeg);;PDF (*.pdf)")
         if not path:
             return
         try:
             self.figure.savefig(path, dpi=300, bbox_inches="tight")
-            self.status.setText(f"Perfil exportado: {path}")
+            self.status.setText(f"Seção exportada: {path}")
         except Exception as exc:
-            self.inform_error(f"Falha ao exportar: {exc}")
-
-    def save_project(self):
-        if not self.contour_path or not self.section_path:
-            self.inform_error("Carregue os dois shapefiles antes de salvar o projeto.")
-            return
-        path, _ = QFileDialog.getSaveFileName(
-            self, "Salvar projeto GeoSection", "projeto.geosection",
-            "Projeto GeoSection (*.geosection)"
-        )
-        if not path:
-            return
-        data = {"contours": self.contour_path, "sections": self.section_path}
-        try:
-            Path(path).write_text(json.dumps(data, ensure_ascii=False, indent=2),
-                                  encoding="utf-8")
-            self.status.setText(f"Projeto salvo: {path}")
-        except Exception as exc:
-            self.inform_error(f"Falha ao salvar projeto: {exc}")
+            self.error(f"Falha ao exportar: {exc}")
 
 
 def main():
