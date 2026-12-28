@@ -1507,7 +1507,7 @@ class GeoSectionWindow(QMainWindow):
         factor = self.profile.get("horizontal_to_m", 1.0) if self.profile else 1.0
         for i, (kind, name, material, vertices) in enumerate(visible):
             area = self.polygon_area(vertices) * factor
-            values = [kind, name, material, f"{area:,.2f}", f"{area/10000:,.6f}"]
+            values = [kind, name, material, f"{area:,.2f}"]
             for j, value in enumerate(values):
                 self.table.setItem(i, j, QTableWidgetItem(value))
 
