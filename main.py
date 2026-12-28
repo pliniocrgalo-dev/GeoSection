@@ -31,6 +31,7 @@ class GeoSectionWindow(QMainWindow):
         self.contours = None
         self.sections = None
         self.contour_path = None
+        self.dem_path = None
         self.section_path = None
         self.profile = None
         self.deposits = []
@@ -57,6 +58,7 @@ class GeoSectionWindow(QMainWindow):
         layout = QVBoxLayout(root)
         toolbar = QHBoxLayout()
         self.btn_contours = QPushButton("Abrir curvas (SHP)")
+        self.btn_dem = QPushButton("Abrir MDE (GeoTIFF)")
         self.btn_sections = QPushButton("Abrir seções (SHP)")
         self.section_combo = QComboBox()
         self.section_combo.setMinimumWidth(130)
@@ -78,7 +80,7 @@ class GeoSectionWindow(QMainWindow):
         self.btn_export_geo = QPushButton("Exportar dados vetoriais")
         self.btn_edit_features = QPushButton("Editar feições lineares")
         self.btn_delete_feature = QPushButton("Excluir feição linear")
-        for w in (self.btn_contours, self.btn_sections, QLabel("Seção:"), self.section_combo,
+        for w in (self.btn_contours, self.btn_dem, self.btn_sections, QLabel("Seção:"), self.section_combo,
                   self.btn_profile, self.btn_draw, self.btn_finish, self.btn_undo,
                   self.btn_edit, self.btn_delete, self.btn_project_open,
                   self.btn_project_save, self.btn_structures, self.btn_feature, self.btn_finish_feature, self.btn_scale, self.btn_measure, self.btn_layout, self.btn_export_geo, self.btn_edit_features, self.btn_delete_feature, self.btn_export):
@@ -96,6 +98,7 @@ class GeoSectionWindow(QMainWindow):
         layout.addWidget(self.table)
 
         self.btn_contours.clicked.connect(self.load_contours)
+        self.btn_dem.clicked.connect(self.load_dem)
         self.btn_sections.clicked.connect(self.load_sections)
         self.btn_profile.clicked.connect(self.plot_profile)
         self.section_combo.currentIndexChanged.connect(self.plot_profile)
@@ -154,6 +157,49 @@ class GeoSectionWindow(QMainWindow):
         except Exception as exc:
             self.error(exc)
 
+    def load_dem(self):
+        path, _ = QFileDialog.getOpenFileName(self, "Modelo Digital de Elevação", "",
+                                               "GeoTIFF (*.tif *.tiff);;Todos os arquivos (*)")
+        if not path:
+            return
+        try:
+            import rasterio
+            with rasterio.open(path) as src:
+                if src.crs is None:
+                    raise ValueError("O raster MDE não possui CRS definido.")
+                if src.count < 1:
+                    raise ValueError("O raster não possui banda de elevação.")
+            self.dem_path = path
+            self.status.setText(f"MDE carregado: {Path(path).name}")
+        except ImportError:
+            self.error("A biblioteca rasterio não está instalada. Atualize as dependências do GeoSection.")
+        except Exception as exc:
+            self.error(f"Falha ao carregar MDE: {exc}")
+
+    def _profile_from_dem(self, line, step):
+        import rasterio
+        from pyproj import Transformer
+        with rasterio.open(self.dem_path) as src:
+            transformer = Transformer.from_crs(self.contours.crs, src.crs, always_xy=True)
+            length = float(line.length)
+            count = max(2, int(math.ceil(length / step)) + 1)
+            distances = [min(i * length / (count - 1), length) for i in range(count)]
+            coords = []
+            for distance in distances:
+                p = line.interpolate(distance)
+                coords.append(transformer.transform(p.x, p.y))
+            values = []
+            nodata = src.nodata
+            for value in src.sample(coords, indexes=1):
+                z = float(value[0])
+                values.append(None if (not math.isfinite(z) or (nodata is not None and z == nodata)) else z)
+            valid = [(d, z) for d, z in zip(distances, values) if z is not None]
+            if len(valid) < 2:
+                raise ValueError("O MDE não possui pelo menos duas amostras válidas ao longo da seção.")
+            return {"distance": [p[0] for p in valid], "elevation": [p[1] for p in valid],
+                    "length": length,
+                    "horizontal_to_m": float(self.contours.crs.axis_info[0].unit_conversion_factor)}
+
     def load_sections(self):
         path, _ = QFileDialog.getOpenFileName(self, "Linhas de seção", "", "Shapefile (*.shp)")
         if not path:
@@ -204,6 +250,17 @@ class GeoSectionWindow(QMainWindow):
             if field is None:
                 raise ValueError("Campo de altitude não encontrado. Campos: " +
                                  ", ".join(map(str, self.contours.columns)))
+            if self.dem_path:
+                step, ok = QInputDialog.getDouble(self, "Amostragem do MDE",
+                    "Intervalo entre amostras (unidade do CRS):", 1.0, 0.1, 10000.0, 1)
+                if not ok:
+                    return
+                self.profile = self._profile_from_dem(line, step)
+                self.profile["section_name"] = self.section_combo.currentText()
+                self._redraw()
+                self.status.setText(f"Perfil amostrado no MDE: {len(self.profile['distance'])} pontos.")
+                self._refresh_controls()
+                return
             samples = []
             for _, row in self.contours.iterrows():
                 geom = row.geometry
@@ -655,6 +712,8 @@ class GeoSectionWindow(QMainWindow):
         self._redraw()
 
     def _profile_for_line(self, line):
+        if self.dem_path:
+            return self._profile_from_dem(line, max(float(line.length) / 500.0, 0.5))
         field = self._elevation_field()
         if field is None:
             raise ValueError("Campo de altitude não encontrado.")
@@ -776,7 +835,7 @@ class GeoSectionWindow(QMainWindow):
                                                "Projeto GeoSection (*.geosection)")
         if not path:
             return
-        data = {"format_version": 2, "contours": self.contour_path,
+        data = {"format_version": 2, "contours": self.contour_path, "dem": self.dem_path,
                 "sections": self.section_path, "section_index": self.section_combo.currentData(),
                 "deposits": self.deposits, "structures": self.structures, "structures_path": self.structures_path, "features": self.features, "vertical_exaggeration": self.vertical_exaggeration}
         try:
@@ -798,6 +857,7 @@ class GeoSectionWindow(QMainWindow):
             self.contours = gpd.read_file(contours_path)
             self.sections = gpd.read_file(sections_path)
             self.contour_path, self.section_path = contours_path, sections_path
+            self.dem_path = data.get("dem") if data.get("dem") and Path(data.get("dem")).exists() else None
             self.deposits = data.get("deposits", [])
             self.structures = data.get("structures", [])
             self.structures_path = data.get("structures_path")
