@@ -500,43 +500,47 @@ class GeoSectionWindow(QMainWindow):
                 continue
             pts = feat["vertices"]
             if len(pts) >= 2:
+                is_fault = feat["type"] in ("Falha normal", "Falha inversa", "Falha")
                 style = {"Contato": ("#1f77b4", "-"),
-                         "Falha normal": ("#d62728", "-"),
-                         "Falha inversa": ("#8e24aa", "--"),
-                         "Falha": ("#d62728", "--"),
+                         "Falha normal": ("#000000", "-"),
+                         "Falha inversa": ("#000000", "-"),
+                         "Falha": ("#000000", "-"),
                          "Eixo de dobra": ("#9467bd", "-.")}.get(feat["type"], ("#333333", "-"))
                 self.ax.plot([p[0] for p in pts], [p[1] for p in pts],
-                             color=style[0], linestyle=style[1], linewidth=2.2, zorder=5)
+                             color=style[0], linestyle=style[1], linewidth=1.5 if is_fault else 2.2, zorder=5)
                 mid = pts[len(pts)//2]
                 label = feat["name"]
                 if feat["type"] in ("Falha normal", "Falha inversa"):
                     label = feat["type"].title() + " — " + label
                 self.ax.annotate(label, mid, fontsize=8, color=style[0])
-                if feat["type"] in ("Falha normal", "Falha inversa") and len(pts) >= 2:
+                if is_fault and len(pts) >= 2:
+                    # Duas setas finas e paralelas ao plano, em lados opostos.
                     line = LineString(pts)
-                    p = line.interpolate(0.5, normalized=True)
-                    before = line.interpolate(0.48, normalized=True)
-                    after = line.interpolate(0.52, normalized=True)
-                    dx, dy = after.x-before.x, after.y-before.y
+                    first, last = pts[0], pts[-1]
+                    dx, dy = float(last[0]-first[0]), float(last[1]-first[1])
                     norm = math.hypot(dx, dy) or 1.0
-                    side = 1 if feat.get("symbol_side", "À direita") == "À direita" else -1
-                    nx, ny = -dy/norm*side, dx/norm*side
-                    size = max(line.length*0.08, 2.0)
-                    if feat["type"] == "Falha normal":
-                        # Símbolo bola-e-traço no bloco abatido.
-                        bx, by = p.x+nx*size*0.65, p.y+ny*size*0.65
-                        self.ax.plot([p.x, bx], [p.y, by], color=style[0], linewidth=1.5, zorder=7)
-                        self.ax.scatter([bx], [by], s=34, color=style[0], zorder=8)
-                        self.ax.plot([bx-nx*size*0.35, bx+nx*size*0.35],
-                                     [by-ny*size*0.35, by+ny*size*0.35], color=style[0], linewidth=2, zorder=8)
-                    else:
-                        # Dentes triangulares no bloco elevado.
-                        for fraction in (0.35, 0.50, 0.65):
-                            q = line.interpolate(fraction, normalized=True)
-                            half = size*0.22
-                            tri = [(q.x, q.y), (q.x+nx*size+dx/norm*half, q.y+ny*size+dy/norm*half),
-                                   (q.x+nx*size-dx/norm*half, q.y+ny*size-dy/norm*half)]
-                            self.ax.add_patch(MplPolygon(tri, closed=True, facecolor=style[0], edgecolor=style[0], zorder=7))
+                    ux, uy = dx/norm, dy/norm
+                    if uy < 0:
+                        ux, uy = -ux, -uy
+                    tx, ty = dx/norm, dy/norm
+                    nx, ny = ty, -tx
+                    offset = max(line.length * 0.045, 0.8)
+                    arrow_len = max(line.length * 0.20, 2.0)
+                    center = line.interpolate(0.52, normalized=True)
+                    rising_side = feat.get("rising_side")
+                    if rising_side is None:
+                        rising_side = "À direita do sentido do traçado" if feat.get("symbol_side", "À direita") == "À direita" else "À esquerda do sentido do traçado"
+                    right_rises = rising_side.startswith("À direita")
+                    for side_sign, rises in ((1, right_rises), (-1, not right_rises)):
+                        cx = center.x + nx * offset * side_sign
+                        cy = center.y + ny * offset * side_sign
+                        direction = 1 if rises else -1
+                        ex = cx + ux * arrow_len * direction
+                        ey = cy + uy * arrow_len * direction
+                        self.ax.annotate("", xy=(ex, ey), xytext=(cx, cy),
+                            arrowprops={"arrowstyle": "->", "color": "#000000",
+                                        "linewidth": 0.9, "mutation_scale": 9},
+                            zorder=7)
         if self.current_feature:
             self.ax.plot([p[0] for p in self.current_feature],
                          [p[1] for p in self.current_feature],
@@ -1031,13 +1035,21 @@ class GeoSectionWindow(QMainWindow):
         if len(self.current_feature) < 2:
             self.error("Uma feição linear precisa de pelo menos dois pontos.")
             return
+        rising_side = None
+        if self.current_feature_type in ("Falha normal", "Falha inversa"):
+            rising_side, accepted = QInputDialog.getItem(
+                self, "Movimento dos blocos",
+                "Indique qual lado da linha sobe (o lado oposto desce):",
+                ["À direita do sentido do traçado", "À esquerda do sentido do traçado"], 0, False)
+            if not accepted:
+                return
         name, ok = QInputDialog.getText(self, "Identificação", "Nome/rótulo da feição:")
         if not ok:
             return
         self.features.append({"type": self.current_feature_type, "section": self._active_section_key(),
                               "name": name.strip() or self.current_feature_type,
                               "vertices": [list(p) for p in self.current_feature],
-                              "symbol_side": getattr(self, "current_fault_side", "À direita")})
+                              "rising_side": rising_side})
         self.current_feature = []
         self.feature_mode = False
         self._redraw()
