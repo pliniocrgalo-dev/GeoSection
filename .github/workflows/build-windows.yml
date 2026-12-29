@@ -29,9 +29,13 @@ jobs:
           pip install -r requirements.txt
       - name: Validate Python syntax
         run: python -m py_compile main.py
+      - name: Generate application icon
+        run: |
+          pip install pillow
+          python tools/create_icon.py
       - name: Build executable
         run: |
-          pyinstaller --noconfirm --clean --windowed --name GeoSection --collect-all geopandas --collect-all pyogrio --collect-all shapely --collect-all pyproj --collect-all rasterio --collect-all affine --collect-all numpy --collect-all matplotlib main.py
+          pyinstaller --noconfirm --clean --windowed --name GeoSection --icon assets/geosection_icon.ico --add-data "assets/geosection_icon.svg;assets" --collect-all geopandas --collect-all pyogrio --collect-all shapely --collect-all pyproj --collect-all rasterio --collect-all affine --collect-all numpy --collect-all matplotlib main.py
       - name: Install Inno Setup
         run: choco install innosetup --yes --no-progress
       - name: Build Windows installer
