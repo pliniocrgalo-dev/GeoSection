@@ -402,8 +402,12 @@ class GeoSectionWindow(QMainWindow):
         title_edit = QLineEdit(self.layout_config.get("title") or (self.profile or {}).get("section_name", "Seção geológica"))
         xlabel_edit = QLineEdit(self.layout_config.get("xlabel", "Distância ao longo da seção (m)"))
         ylabel_edit = QLineEdit(self.layout_config.get("ylabel", "Elevação (m)"))
-        show_area = QCheckBox("Exibir área dos depósitos dentro dos polígonos")
-        show_area.setChecked(bool(self.layout_config.get("show_area", True)))
+        show_deposit_name = QCheckBox("Exibir nome dos depósitos")
+        show_deposit_name.setChecked(bool(self.layout_config.get("show_deposit_labels", True)))
+        show_deposit_area = QCheckBox("Exibir área dos depósitos (m²)")
+        show_deposit_area.setChecked(bool(self.layout_config.get("show_deposit_area", self.layout_config.get("show_area", True))))
+        show_lithology_area = QCheckBox("Exibir área das litologias (m²)")
+        show_lithology_area.setChecked(bool(self.layout_config.get("show_lithology_area", True)))
         show_grid = QCheckBox("Exibir grade do gráfico")
         show_grid.setChecked(bool(self.layout_config.get("show_grid", True)))
         show_lithology_labels = QCheckBox("Exibir rótulos/nomes das litologias no perfil")
@@ -411,9 +415,11 @@ class GeoSectionWindow(QMainWindow):
         form.addRow("Título/nome do perfil:", title_edit)
         form.addRow("Rótulo do eixo horizontal:", xlabel_edit)
         form.addRow("Rótulo do eixo vertical:", ylabel_edit)
-        form.addRow(show_area)
-        form.addRow(show_grid)
+        form.addRow(show_deposit_name)
+        form.addRow(show_deposit_area)
         form.addRow(show_lithology_labels)
+        form.addRow(show_lithology_area)
+        form.addRow(show_grid)
         outer.addLayout(form)
         outer.addWidget(QLabel("Nomes dos elementos da seção ativa (edite a coluna Nome):"))
         table = QTableWidget(0, 3)
@@ -447,7 +453,10 @@ class GeoSectionWindow(QMainWindow):
             item = table.item(row, 2)
             if item:
                 obj["name"] = item.text().strip() or obj.get("name", "")
-        self.layout_config = {"title": title_edit.text().strip(), "xlabel": xlabel_edit.text().strip() or "Distância ao longo da seção (m)", "ylabel": ylabel_edit.text().strip() or "Elevação (m)", "show_area": show_area.isChecked(), "show_grid": show_grid.isChecked(), "show_lithology_labels": show_lithology_labels.isChecked()}
+        self.layout_config = {"title": title_edit.text().strip(), "xlabel": xlabel_edit.text().strip() or "Distância ao longo da seção (m)", "ylabel": ylabel_edit.text().strip() or "Elevação (m)", "show_area": show_deposit_area.isChecked(), "show_deposit_area": show_deposit_area.isChecked(),
+            "show_deposit_labels": show_deposit_name.isChecked(), "show_grid": show_grid.isChecked(),
+            "show_lithology_labels": show_lithology_labels.isChecked(),
+            "show_lithology_area": show_lithology_area.isChecked()}
         if self.profile:
             self.profile["section_name"] = self.layout_config["title"]
         self._redraw()
@@ -482,7 +491,7 @@ class GeoSectionWindow(QMainWindow):
                 if self.layout_config.get("show_lithology_labels", True):
                     self.ax.text(cx, cy, lith.get("name", "Litologia"),
                                  ha="center", va="center", fontsize=8, zorder=7)
-                if lith.get("show_area", True) and self.profile:
+                if self.layout_config.get("show_lithology_area", True) and lith.get("show_area", True) and self.profile:
                     area_m2 = self._polygon_area_m2(ring)
                     self.ax.text(cx, cy - max(self.ax.get_ylim()[1]-self.ax.get_ylim()[0], 1)*0.035,
                                  f"Área: {area_m2:,.1f} m²",
@@ -598,13 +607,14 @@ class GeoSectionWindow(QMainWindow):
                 self.ax.add_patch(patch)
                 cx = sum(p[0] for p in coords) / len(coords)
                 cy = sum(p[1] for p in coords) / len(coords)
-                self.ax.text(cx, cy, dep.get("name", f"Depósito {i+1}"),
-                             ha="center", va="center", fontsize=9, zorder=6)
-                if self.layout_config.get("show_area", True):
+                if self.layout_config.get("show_deposit_labels", True):
+                    self.ax.text(cx, cy, dep.get("name", f"Depósito {i+1}"),
+                                 ha="center", va="center", fontsize=9, zorder=6)
+                if self.layout_config.get("show_deposit_area", self.layout_config.get("show_area", True)):
                     factor = self.profile.get("horizontal_to_m", 1.0) if self.profile else 1.0
                     area_m2 = self.polygon_area(coords) * factor
                     self.ax.text(cx, cy - max(self.ax.get_ylim()[1]-self.ax.get_ylim()[0], 1)*0.035,
-                                 f"Área: {area_m2:,.1f} m² | {area_m2/10000:.4f} ha",
+                                 f"Área: {area_m2:,.1f} m²",
                                  ha="center", va="top", fontsize=7, zorder=6)
                 if self.edit_mode and i == self.selected_deposit:
                     self.ax.scatter([p[0] for p in coords], [p[1] for p in coords],
@@ -1723,8 +1733,9 @@ class GeoSectionWindow(QMainWindow):
                             alpha=0.45, linewidth=1.0))
                         cx = sum(p[0] for p in dep["vertices"]) / len(dep["vertices"])
                         cy = sum(p[1] for p in dep["vertices"]) / len(dep["vertices"])
-                        ax.text(cx, cy, dep.get("name", "Depósito"), ha="center", fontsize=7)
-                        if self.layout_config.get("show_area", True):
+                        if self.layout_config.get("show_deposit_labels", True):
+                            ax.text(cx, cy, dep.get("name", "Depósito"), ha="center", fontsize=7)
+                        if self.layout_config.get("show_deposit_area", self.layout_config.get("show_area", True)):
                             factor = prof.get("horizontal_to_m", 1.0)
                             area_m2 = self.polygon_area(dep["vertices"]) * factor
                             ax.text(cx, cy - max(max(prof["elevation"])-min(prof["elevation"]), 1)*0.035,
@@ -1737,7 +1748,12 @@ class GeoSectionWindow(QMainWindow):
                             alpha=0.48, linewidth=0.9, zorder=1))
                         cx = sum(p[0] for p in lith["vertices"]) / len(lith["vertices"])
                         cy = sum(p[1] for p in lith["vertices"]) / len(lith["vertices"])
-                        ax.text(cx, cy, lith.get("name", "Litologia"), ha="center", va="center", fontsize=7)
+                        if self.layout_config.get("show_lithology_labels", True):
+                            ax.text(cx, cy, lith.get("name", "Litologia"), ha="center", va="center", fontsize=7)
+                        if self.layout_config.get("show_lithology_area", True) and lith.get("show_area", True):
+                            area_m2 = self._polygon_area_m2(lith["vertices"])
+                            ax.text(cx, cy - max(max(prof["elevation"])-min(prof["elevation"]), 1)*0.035,
+                                    f"Área: {area_m2:,.1f} m²", ha="center", va="top", fontsize=6)
                 for feat in self.features:
                     if feat.get("section", section_key) == section_key and len(feat.get("vertices", [])) >= 2:
                         style = {"Contato": ("#1f77b4", "-"), "Falha": ("#d62728", "--"),
