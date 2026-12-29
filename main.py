@@ -11,7 +11,7 @@ matplotlib.use("QtAgg")
 import matplotlib.pyplot as plt
 from matplotlib.backend_bases import MouseButton
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg as FigureCanvas, NavigationToolbar2QT as NavigationToolbar
-from matplotlib.patches import Polygon as MplPolygon, FancyArrowPatch
+from matplotlib.patches import Polygon as MplPolygon, FancyArrowPatch, Patch
 from shapely.geometry import LineString, Point, Polygon
 from shapely.ops import polygonize, unary_union
 
@@ -21,7 +21,7 @@ from PySide6.QtWidgets import (
     QTableWidgetItem, QDialog, QDialogButtonBox, QFormLayout, QLineEdit,
     QColorDialog, QCheckBox, QTabWidget, QGroupBox
 )
-from PySide6.QtGui import QColor, QIcon, QPixmap, QPainter, QPen, QBrush
+from PySide6.QtGui import QColor, QIcon, QIcon, QPixmap, QPainter, QPen, QBrush
 from PySide6.QtCore import Qt
 
 
@@ -41,7 +41,7 @@ class GeoSectionWindow(QMainWindow):
         self.structures = []
         self.boreholes = []
         self.borehole_draw_mode = False
-        self.layout_config = {"title": "", "xlabel": "Distância ao longo da seção (m)", "ylabel": "Elevação (m)", "show_area": True, "show_grid": True}
+        self.layout_config = {"title": "", "xlabel": "Distância ao longo da seção (m)", "ylabel": "Elevação (m)", "show_area": True, "show_grid": True, "show_lithology_labels": True}
         self.structures_path = None
         self.features = []
         self.lithologies = []
@@ -406,11 +406,14 @@ class GeoSectionWindow(QMainWindow):
         show_area.setChecked(bool(self.layout_config.get("show_area", True)))
         show_grid = QCheckBox("Exibir grade do gráfico")
         show_grid.setChecked(bool(self.layout_config.get("show_grid", True)))
+        show_lithology_labels = QCheckBox("Exibir rótulos/nomes das litologias no perfil")
+        show_lithology_labels.setChecked(bool(self.layout_config.get("show_lithology_labels", True)))
         form.addRow("Título/nome do perfil:", title_edit)
         form.addRow("Rótulo do eixo horizontal:", xlabel_edit)
         form.addRow("Rótulo do eixo vertical:", ylabel_edit)
         form.addRow(show_area)
         form.addRow(show_grid)
+        form.addRow(show_lithology_labels)
         outer.addLayout(form)
         outer.addWidget(QLabel("Nomes dos elementos da seção ativa (edite a coluna Nome):"))
         table = QTableWidget(0, 3)
@@ -444,7 +447,7 @@ class GeoSectionWindow(QMainWindow):
             item = table.item(row, 2)
             if item:
                 obj["name"] = item.text().strip() or obj.get("name", "")
-        self.layout_config = {"title": title_edit.text().strip(), "xlabel": xlabel_edit.text().strip() or "Distância ao longo da seção (m)", "ylabel": ylabel_edit.text().strip() or "Elevação (m)", "show_area": show_area.isChecked(), "show_grid": show_grid.isChecked()}
+        self.layout_config = {"title": title_edit.text().strip(), "xlabel": xlabel_edit.text().strip() or "Distância ao longo da seção (m)", "ylabel": ylabel_edit.text().strip() or "Elevação (m)", "show_area": show_area.isChecked(), "show_grid": show_grid.isChecked(), "show_lithology_labels": show_lithology_labels.isChecked()}
         if self.profile:
             self.profile["section_name"] = self.layout_config["title"]
         self._redraw()
@@ -462,7 +465,7 @@ class GeoSectionWindow(QMainWindow):
             self.ax.set_xlabel(self.layout_config.get("xlabel", "Distância ao longo da seção (m)"))
             self.ax.set_ylabel(self.layout_config.get("ylabel", "Elevação (m)"))
             if self.profile_base is not None:
-                self.ax.axhline(float(self.profile_base), color="#6d4c41", linestyle="--", linewidth=1.6, label=f"Base geológica ({self.profile_base:.2f} m)", zorder=3)
+                self.ax.axhline(float(self.profile_base), color="#6d4c41", linestyle="--", linewidth=1.6, label="_Base geológica", zorder=3)
             if self.layout_config.get("show_grid", True):
                 self.ax.grid(True, alpha=0.25)
         active_section = self._active_section_key()
@@ -476,8 +479,9 @@ class GeoSectionWindow(QMainWindow):
                     alpha=0.48, linewidth=0.9, zorder=1))
                 cx = sum(p[0] for p in ring) / len(ring)
                 cy = sum(p[1] for p in ring) / len(ring)
-                self.ax.text(cx, cy, lith.get("name", "Litologia"),
-                             ha="center", va="center", fontsize=8, zorder=7)
+                if self.layout_config.get("show_lithology_labels", True):
+                    self.ax.text(cx, cy, lith.get("name", "Litologia"),
+                                 ha="center", va="center", fontsize=8, zorder=7)
                 if lith.get("show_area", True) and self.profile:
                     area_m2 = self._polygon_area_m2(ring)
                     self.ax.text(cx, cy - max(self.ax.get_ylim()[1]-self.ax.get_ylim()[0], 1)*0.035,
