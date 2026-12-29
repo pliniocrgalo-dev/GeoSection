@@ -623,13 +623,25 @@ class GeoSectionWindow(QMainWindow):
                 self.ax.annotate(f"ΔX={abs(p2[0]-p1[0]):.2f} | ΔZ={abs(p2[1]-p1[1]):.2f}",
                                  ((p1[0]+p2[0])/2, (p1[1]+p2[1])/2), fontsize=8)
         if self.profile:
-            handles, labels = self.ax.get_legend_handles_labels()
-            unique = {}
-            for handle, label in zip(handles, labels):
-                if label and not label.startswith("_"):
-                    unique.setdefault(label, handle)
-            if unique:
-                self.ax.legend(unique.values(), unique.keys(), loc="best", fontsize=8)
+            legend_handles = [plt.Line2D([0], [0], color="#4b6572", marker="o", linewidth=1.8, label="Superfície topográfica")]
+            active = self._active_section_key()
+            seen_lithologies = set()
+            for lith in self.lithologies:
+                if lith.get("section", active) == active:
+                    name = lith.get("name", "Litologia")
+                    if name not in seen_lithologies:
+                        legend_handles.append(Patch(facecolor=lith.get("color", "#d9e6c3"), edgecolor="#444444", alpha=0.65, label=name))
+                        seen_lithologies.add(name)
+            seen_faults = set()
+            for feat in self.features:
+                if feat.get("section", active) == active and feat.get("type") in ("Falha normal", "Falha inversa", "Falha"):
+                    fault_name = feat.get("type", "Falha").title()
+                    if fault_name not in seen_faults:
+                        legend_handles.append(plt.Line2D([0], [0], color="black", linewidth=1.5, label=fault_name))
+                        seen_faults.add(fault_name)
+            if any(dep.get("section", active) == active for dep in self.deposits):
+                legend_handles.append(Patch(facecolor="#d9a441", edgecolor="#222222", alpha=0.55, label="Depósito"))
+            self.ax.legend(handles=legend_handles, loc="best", fontsize=8)
             xmin, xmax = self.ax.get_xlim()
             ymin, ymax = self.ax.get_ylim()
             bar_x = xmin + (xmax-xmin)*0.06
